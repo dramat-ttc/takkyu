@@ -191,6 +191,11 @@ details summary{cursor:pointer;font-weight:500;padding:4px 0}
 .lottery.big .lot-no{font-size:2.2rem}
 .banner.soft{background:var(--chip);color:var(--ink);font-weight:500}
 input:disabled{opacity:.5}
+.sync-pill{font-size:.75rem;font-weight:500;padding:1px 10px;border-radius:999px;background:rgba(255,255,255,.18);margin-left:4px;white-space:nowrap}
+.sync-pill.warn{background:var(--ball);color:var(--ball-ink)}
+.url-box{display:flex;gap:8px;margin:8px 0 12px;flex-wrap:wrap}
+.url-box input{flex:1;min-width:200px}
+.login-grid{display:grid;gap:10px;max-width:380px;margin-top:8px}
 .archive li{padding:10px 0;border-bottom:1px solid var(--rule)}
 .archive{list-style:none;margin:0;padding:0}
 </style>
@@ -198,7 +203,7 @@ input:disabled{opacity:.5}
 <body>
 <header class="top">
   <div class="top-in">
-    <div class="brand"><span class="ball" aria-hidden="true"></span>卓球スイス式大会ボード</div>
+    <div class="brand"><span class="ball" aria-hidden="true"></span>卓球スイス式大会ボード<span id="sync-pill" class="sync-pill" hidden></span></div>
     <nav aria-label="画面の切り替え">
       <a href="#run">進行</a>
       <a href="#board">会場表示</a>
@@ -245,6 +250,7 @@ ensureSetup();
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(S));}
   catch(e){toast('この端末に保存できませんでした。「データ」タブから書き出してバックアップしてください');}
+  try{window.ttSync&&window.ttSync.push(S);}catch(e){}
 }
 let toastTimer;
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,3200);}
@@ -649,6 +655,7 @@ function renderData(){
   const el=$('#data');
   const arch=S.archive.length?`<ul class="archive">${S.archive.map(a=>`<li><b>${esc(a.name)}</b> <span class="muted small">${esc(a.date)}・${a.count}人</span><div class="small">${a.groups.map(g=>`${g.name?esc(g.name)+'グループ：':''}${g.podium.map((n,i)=>`${i+1}位 ${esc(n)}`).join('、')}`).join('<br>')}</div></li>`).join('')}</ul>`:'<p class="muted">まだ締めた大会はありません。</p>';
   el.innerHTML=`<div class="stack">
+    <div class="panel" id="sync-panel"></div>
     <div class="panel"><h2>バックアップ</h2>
       <p class="muted small">データはこのブラウザの中だけに保存されています。ブラウザのデータを消したり別の端末を使ったりすると見られなくなるので、大会の後に書き出して保存しておくと安心です。</p>
       <button class="btn ghost" data-act="export">書き出す</button>
@@ -664,6 +671,9 @@ function renderData(){
     <div class="panel"><h2>過去の大会</h2>${arch}</div>
     <div class="panel"><h2>すべて消去</h2><p class="muted small">選手・大会・履歴をすべて消します。元に戻せません。</p><button class="btn danger" data-act="reset">すべて消去する</button></div>
   </div>`;
+  const sp=$('#sync-panel');
+  if(window.ttSync) window.ttSync.renderPanel(sp);
+  else sp.innerHTML=`<h2>参加者用ページへの共有</h2><p class="muted small">GitHub Pagesに置いた版で、firebase-config.js を設定すると使えます。設定ファイルが読み込めていない可能性があります。</p>`;
 }
 
 /* ---------- confirm dialog (window.confirm is blocked on published pages) ---------- */
@@ -797,8 +807,118 @@ function route(){
   render();
 }
 window.addEventListener('hashchange',route);
+window.ttApp={getState:()=>S,render,toast};
 route();
 })();
+</script>
+<script type="module">
+import { firebaseConfig, tournamentDocId } from './firebase-config.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getFirestore, doc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const app = window.ttApp;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const configured = firebaseConfig && firebaseConfig.apiKey && !String(firebaseConfig.apiKey).startsWith('YOUR') && tournamentDocId;
+const ENABLE_KEY = 'tt-sync-enabled';
+const st = { user: null, state: 'idle', lastSent: null, error: '', enabled: true, ready: false };
+try { st.enabled = localStorage.getItem(ENABLE_KEY) !== '0'; } catch (e) {}
+
+let auth = null, db = null, timer = null;
+if (configured) {
+  const fb = initializeApp(firebaseConfig);
+  auth = getAuth(fb);
+  db = getFirestore(fb);
+  onAuthStateChanged(auth, u => { st.user = u; st.ready = true; refresh(); if (u) sendNow(); });
+}
+
+function publicState(S) {
+  const t = S.tournament;
+  if (!t) return { tournament: null };
+  const names = {};
+  for (const id in t.entrants) {
+    const p = S.players.find(x => x.id === id);
+    names[id] = { name: p ? p.name : '（削除された選手）', team: p ? (p.team || '') : '' };
+  }
+  return { tournament: t, names };
+}
+function canSend() { return configured && st.user && st.enabled; }
+function push() { if (!canSend()) return; clearTimeout(timer); timer = setTimeout(sendNow, 500); }
+function sendNow() {
+  if (!canSend()) return;
+  const S = app.getState();
+  st.state = navigator.onLine ? 'sending' : 'offline'; refresh();
+  setDoc(doc(db, 'tournaments', tournamentDocId), { json: JSON.stringify(publicState(S)), updatedAt: serverTimestamp() })
+    .then(() => { st.state = 'sent'; st.lastSent = new Date(); st.error = ''; refresh(); })
+    .catch(e => { st.state = 'error'; st.error = e && e.code === 'permission-denied' ? '書き込みが許可されませんでした。Firestoreのルールに書いた主催者のUIDを確認してください。' : '送信できませんでした（' + esc(e && (e.code || e.message)) + '）'; refresh(); });
+}
+window.addEventListener('online', () => { if (st.state === 'offline') { st.state = 'sending'; refresh(); } });
+window.addEventListener('offline', () => { if (st.state === 'sending') { st.state = 'offline'; refresh(); } });
+
+const hhmm = d => d ? String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') : '';
+function statusText() {
+  if (!st.user) return ['未ログイン', true];
+  if (!st.enabled) return ['共有オフ', true];
+  if (st.state === 'sending') return ['送信中…', false];
+  if (st.state === 'offline') return ['ネット未接続・つながったら送信', true];
+  if (st.state === 'error') return ['送信エラー', true];
+  if (st.state === 'sent') return ['共有中 ' + hhmm(st.lastSent), false];
+  return ['共有待機中', false];
+}
+function refresh() {
+  const pill = document.getElementById('sync-pill');
+  if (pill && configured && st.ready) {
+    const [txt, warn] = statusText();
+    pill.hidden = false; pill.textContent = txt; pill.classList.toggle('warn', warn);
+  }
+  const panel = document.getElementById('sync-panel');
+  if (panel) renderPanel(panel);
+}
+
+function renderPanel(el) {
+  const viewUrl = new URL('view.html', location.href).href;
+  if (!configured) {
+    el.innerHTML = `<h2>参加者用ページへの共有</h2><p class="muted small">firebase-config.js にFirebaseの設定値がまだ入っていません。設定値と保存先の名前を書き込んでからアップロードし直してください。</p>`;
+    return;
+  }
+  if (!st.ready) { el.innerHTML = `<h2>参加者用ページへの共有</h2><p class="muted small">接続を確認しています…</p>`; return; }
+  if (!st.user) {
+    el.innerHTML = `<h2>参加者用ページへの共有</h2>
+      <p class="muted small">主催者としてログインすると、大会の状況が参加者用ページに自動で送られます。</p>
+      <div class="login-grid">
+        <label>メールアドレス<input id="sync-email" type="email" autocomplete="username"></label>
+        <label>パスワード<input id="sync-pass" type="password" autocomplete="current-password"></label>
+        <button class="btn primary" id="sync-login">ログイン</button>
+      </div><p class="err" id="sync-err"></p>`;
+    const go = async () => {
+      const em = el.querySelector('#sync-email').value.trim(), pw = el.querySelector('#sync-pass').value;
+      const err = el.querySelector('#sync-err');
+      if (!em || !pw) { err.textContent = 'メールアドレスとパスワードを入力してください'; return; }
+      err.textContent = '';
+      try { await signInWithEmailAndPassword(auth, em, pw); app.toast('ログインしました'); }
+      catch (e) { err.textContent = (e && (e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found')) ? 'メールアドレスかパスワードが違います' : 'ログインできませんでした（' + (e && e.code) + '）'; }
+    };
+    el.querySelector('#sync-login').onclick = go;
+    el.querySelector('#sync-pass').onkeydown = e => { if (e.key === 'Enter') go(); };
+    return;
+  }
+  const [txt] = statusText();
+  el.innerHTML = `<h2>参加者用ページへの共有</h2>
+    <p class="small">ログイン中：${esc(st.user.email)}　状態：<b>${esc(txt)}</b></p>
+    ${st.error ? `<p class="err">${st.error}</p>` : ''}
+    <label>参加者用ページのURL（参加者に伝えてください）</label>
+    <div class="url-box"><input id="sync-url" readonly value="${esc(viewUrl)}"><button class="btn ghost small" id="sync-copy">コピーする</button></div>
+    <label class="check"><input type="checkbox" id="sync-en" ${st.enabled ? 'checked' : ''}>大会の状況を参加者用ページに送る</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn ghost small" id="sync-now">今すぐ送信する</button><button class="btn ghost small" id="sync-out">ログアウト</button></div>`;
+  el.querySelector('#sync-copy').onclick = async () => { const b = el.querySelector('#sync-url'); try { await navigator.clipboard.writeText(b.value); app.toast('URLをコピーしました'); } catch (e) { b.focus(); b.select(); } };
+  el.querySelector('#sync-en').onchange = e => { st.enabled = e.target.checked; try { localStorage.setItem(ENABLE_KEY, st.enabled ? '1' : '0'); } catch (x) {} if (st.enabled) sendNow(); refresh(); };
+  el.querySelector('#sync-now').onclick = () => sendNow();
+  el.querySelector('#sync-out').onclick = async () => { await signOut(auth); app.toast('ログアウトしました'); };
+}
+
+window.ttSync = { push, renderPanel };
+app.render();
+refresh();
 </script>
 </body>
 </html>
