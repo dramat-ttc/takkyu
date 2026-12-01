@@ -197,6 +197,8 @@ input:disabled{opacity:.5}
 .url-box input{flex:1;min-width:200px}
 .login-grid{display:grid;gap:10px;max-width:380px;margin-top:8px}
 .pend{border:2px solid var(--ball)}
+.board-pin{font-size:1.05rem;font-weight:500}
+.board-pin .num{font-size:2.2rem;font-weight:700;color:var(--ball);letter-spacing:.08em;margin-left:6px}
 .archive li{padding:10px 0;border-bottom:1px solid var(--rule)}
 .archive{list-style:none;margin:0;padding:0}
 </style>
@@ -391,28 +393,17 @@ function assignTables(t){
 }
 
 function rndInt(n){try{return crypto.getRandomValues(new Uint32Array(1))[0]%n;}catch(e){return Math.floor(Math.random()*n);}}
-function assignPins(entrants){
-  const used=new Set(Object.values(entrants).map(e=>e.pin).filter(Boolean));
-  for(const id in entrants){
-    if(entrants[id].pin) continue;
-    let p; do{p=String(rndInt(10000)).padStart(4,'0');}while(used.has(p));
-    used.add(p); entrants[id].pin=p;
-  }
-}
+function newPin(){return String(rndInt(10000)).padStart(4,'0');}
 // a result sent from the participant page (via Firestore)
 function handleReport(r){
   const t=S.tournament;
   if(!t||t.status!=='running'||!t.selfReport) return 'rejected';
   const m=t.matches.find(x=>x.id===r.matchId);
   if(!m||!m.p2||m.walkover||m.status==='done') return 'rejected';
-  t.badPin=t.badPin||{};
-  if((t.badPin[m.id]||0)>=5) return 'rejected';
-  const pin=String(r.pin||'');
-  const who=[m.p1,m.p2].find(id=>t.entrants[id]&&t.entrants[id].pin===pin);
-  if(!who){
-    t.badPin[m.id]=(t.badPin[m.id]||0)+1; save();
-    if(t.badPin[m.id]>=5) toast('暗証番号の誤りが続いたため、'+P(m.p1)?.name+'さんと'+P(m.p2)?.name+'さんの試合は参加者から入力できなくしました');
-    return 'rejected';
+  if(!t.pin||String(r.pin||'')!==t.pin){
+    t.badPin=(typeof t.badPin==='number'?t.badPin:0)+1;
+    if(t.badPin>=15){t.selfReport=false; toast('暗証番号の誤りが続いたため、参加者からの結果入力を止めました。番号を変えてから受付を再開してください');}
+    save(); render(); return 'rejected';
   }
   const W=t.win; const s1=Number(r.s1), s2=Number(r.s2);
   if(!Number.isInteger(s1)||!Number.isInteger(s2)||s1<0||s2<0||Math.max(s1,s2)!==W||Math.min(s1,s2)>=W) return 'rejected';
@@ -421,19 +412,19 @@ function handleReport(r){
   if(games.length){const a=games.filter(x=>x[0]>x[1]).length; if(a!==s1||games.length-a!==s2) games=[];}
   if(t.selfReport==='confirm'){
     t.pending=(t.pending||[]).filter(x=>x.matchId!==m.id);
-    t.pending.push({id:uid(),matchId:m.id,s1,s2,games,by:who});
-    save(); render(); toast(P(who)?.name+'さんから結果が届きました（確認待ち）');
+    t.pending.push({id:uid(),matchId:m.id,s1,s2,games});
+    save(); render(); toast(P(m.p1)?.name+'さんと'+P(m.p2)?.name+'さんの試合の結果が届きました（確認待ち）');
     return 'pending';
   }
   recordResult(m,s1,s2,games);
-  toast(P(who)?.name+'さんが結果を入力しました（'+s1+'-'+s2+'）');
+  toast('参加者から結果が届きました：'+P(m.p1)?.name+' '+s1+'-'+s2+' '+P(m.p2)?.name);
   return 'applied';
 }
 function pendingHTML(t){
   const L=(t.pending||[]).filter(x=>{const m=t.matches.find(y=>y.id===x.matchId);return m&&m.status!=='done';});
   if(!L.length) return '';
   return `<div class="panel pend"><h2>参加者からの結果（確認待ち）</h2><ul class="queue">${L.map(x=>{const m=t.matches.find(y=>y.id===x.matchId);
-    return `<li><span class="qn num">${m.table||'—'}</span><span><span class="who">${name(m.p1)}　<span class="num" style="font-size:1.2rem">${x.s1}-${x.s2}</span>　${name(m.p2)}</span> <span class="muted small">入力：${name(x.by)}</span>
+    return `<li><span class="qn num">${m.table||'—'}</span><span><span class="who">${name(m.p1)}　<span class="num" style="font-size:1.2rem">${x.s1}-${x.s2}</span>　${name(m.p2)}</span> <span class="muted small">参加者から</span>
     <span style="display:flex;gap:8px;margin-top:6px"><button class="btn primary small" data-act="pendOk" data-id="${x.id}">反映する</button><button class="btn ghost small" data-act="pendNo" data-id="${x.id}">取り消す</button></span></span></li>`;}).join('')}</ul></div>`;
 }
 
@@ -451,9 +442,8 @@ function startTournament(){
   }
   const entrants={};
   for(const g of groups) for(const id of g.playerIds) entrants[id]={start:P(id).rating,withdrawn:false,refs:0,group:g.id};
-  assignPins(entrants);
   const t={id:uid(),name:s.name.trim()||'練習大会',date:s.date||today(),tables:Math.max(1,+s.tables||1),rounds:s.unlimited?0:Math.max(1,+s.rounds||1),stopped:false,lottery:null,win:+s.win||3,
-    avoidTeam:!!s.avoidTeam,autoRef:!!s.autoRef,selfReport:s.selfReport||false,pending:[],badPin:{},status:'running',groups,entrants,matches:[],seq:0};
+    avoidTeam:!!s.avoidTeam,autoRef:!!s.autoRef,selfReport:s.selfReport||false,pin:newPin(),pending:[],badPin:0,status:'running',groups,entrants,matches:[],seq:0};
   S.tournament=t;
   advance(t);
   save(); location.hash='#run'; render();
@@ -544,7 +534,7 @@ function setupHTML(){
     <label class="check"><input type="checkbox" data-set="unlimited" ${s.unlimited?'checked':''}>試合数を決めずに続ける（好きなタイミングで終える）</label>
     <label class="check"><input type="checkbox" data-set="avoidTeam" ${s.avoidTeam?'checked':''}>同じ所属の選手同士はなるべく当てない</label>
     <label style="margin-top:14px;max-width:340px">審判<select data-set="autoRef"><option value="1" ${s.autoRef?'selected':''}>自動で割り当てる</option><option value="0" ${s.autoRef?'':'selected'}>なし（選手同士で進める）</option></select></label>
-    <label style="margin-top:14px;max-width:420px">参加者による結果入力（ネット共有の設定が必要）<select data-set="selfReport"><option value="" ${s.selfReport?'':'selected'}>受け付けない（主催者だけが入力）</option><option value="auto" ${s.selfReport==='auto'?'selected':''}>受け付けて、すぐ反映する</option><option value="confirm" ${s.selfReport==='confirm'?'selected':''}>受け付けて、主催者が確認してから反映する</option></select></label>
+    <label style="margin-top:14px;max-width:420px">参加者による結果入力（ネット共有が必要・暗証番号は大会ごとに全員共通）<select data-set="selfReport"><option value="" ${s.selfReport?'':'selected'}>受け付けない（主催者だけが入力）</option><option value="auto" ${s.selfReport==='auto'?'selected':''}>受け付けて、すぐ反映する</option><option value="confirm" ${s.selfReport==='confirm'?'selected':''}>受け付けて、主催者が確認してから反映する</option></select></label>
     <p class="muted small" style="margin-top:14px">1試合目はグループ内の上位と下位を当て、2試合目からは勝率の近い人同士を当てます。同じ相手との再戦はしません。人数が奇数のラウンドは1人が休みになります。</p>
   </div>
   <div class="panel">
@@ -627,6 +617,7 @@ function lotteryPanel(t,big){
 }
 
 function runningHTML(t){
+  if(!t.pin){t.pin=newPin(); save();}
   const st=stats(t);
   const playing=t.matches.filter(m=>m.status==='playing');
   const open=t.matches.some(m=>m.status==='waiting'||m.status==='playing');
@@ -635,7 +626,7 @@ function runningHTML(t){
   return `<div class="stack">
     <div class="panel run-head">
       <div><h1>${esc(t.name)}</h1><div class="muted small">${esc(t.date)}・${t.tables}卓・${t.rounds?'1人'+t.rounds+'試合':'試合数自由'}・${fmt}・審判${t.autoRef?'あり':'なし'}</div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-act="stopPair" title="今の組み合わせが終わったら、新しい組み合わせを作らずに止めます">${t.stopped?'組み合わせを再開する':'組み合わせを止める'}</button><button class="btn ghost" data-act="pins">参加者の結果入力${t.selfReport?'（受付中）':''}</button><button class="btn ghost" data-act="toggleRef">${t.autoRef?'審判をなしにする':'審判を自動でつける'}</button><button class="btn ghost" data-act="finish">大会を締める</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-act="stopPair" title="今の組み合わせが終わったら、新しい組み合わせを作らずに止めます">${t.stopped?'組み合わせを再開する':'組み合わせを止める'}</button><button class="btn ghost" data-act="pins">${t.selfReport?`参加者入力 受付中・暗証番号&nbsp;<span class="num" style="font-size:1.3rem;letter-spacing:.08em">${t.pin}</span>`:'参加者の結果入力'}</button><button class="btn ghost" data-act="toggleRef">${t.autoRef?'審判をなしにする':'審判を自動でつける'}</button><button class="btn ghost" data-act="finish">大会を締める</button></div>
     </div>
     ${t.stopped&&open?`<div class="banner soft">新しい組み合わせは止めています。残りの試合が終わったら大会を締めてください。</div>`:''}
     ${allDone?`<div class="banner"><span>すべての試合が終わりました。大会を締めるとレーティングが更新されます。</span><button class="btn" data-act="finish">大会を締めてレーティングを更新</button></div>`:''}
@@ -663,7 +654,7 @@ function renderBoard(){
   const el=$('#board'); const t=S.tournament;
   if(!t||t.status!=='running'){el.innerHTML=(t&&t.lottery)?`<div class="board-head"><h1>${esc(t.name)}</h1><button class="btn ghost" data-act="fullscreen">全画面で表示</button></div>${lotteryPanel(t,true)}`:`<div class="panel empty"><h2>表示する大会がありません</h2><p class="muted">「進行」タブで大会を始めると、ここに会場向けの対戦表が出ます。</p></div>`;return;}
   const playing=t.matches.filter(m=>m.status==='playing');
-  el.innerHTML=`<div class="board-head"><h1>${esc(t.name)}</h1><button class="btn ghost" data-act="fullscreen">全画面で表示</button></div>
+  el.innerHTML=`<div class="board-head"><h1>${esc(t.name)}</h1>${t.selfReport?`<div class="board-pin">結果入力の暗証番号 <span class="num">${t.pin}</span></div>`:''}<button class="btn ghost" data-act="fullscreen">全画面で表示</button></div>
     <div class="tables">${range(t.tables).map(i=>tableCard(t,i+1,playing.find(m=>m.table===i+1),false)).join('')}</div>
     <div class="panel board-next"><h2>次の試合</h2>${queueHTML(t,8)}</div>${t.lottery?`<div class="board-next">${lotteryPanel(t,true)}</div>`:''}`;
 }
@@ -803,14 +794,18 @@ const A={
   finish:finishTournament,
   pins(){
     const t=S.tournament; if(!t) return;
-    assignPins(t.entrants); save();
-    const ids=Object.keys(t.entrants).filter(id=>P(id)).sort((a,b)=>P(a).name.localeCompare(P(b).name,'ja'));
-    dlg.innerHTML=`<div class="dlg-in"><h3>参加者の結果入力</h3>
-      <label>参加者用ページからの結果入力<select id="sr-mode"><option value="">受け付けない（主催者だけが入力）</option><option value="auto" ${t.selfReport==='auto'?'selected':''}>受け付けて、すぐ反映する</option><option value="confirm" ${t.selfReport==='confirm'?'selected':''}>受け付けて、主催者が確認してから反映する</option></select></label>
-      <p class="muted small" style="margin-top:10px">参加者は自分の試合中に、参加者用ページで自分の名前を選び、暗証番号を入れて結果を送ります。暗証番号は本人にだけ伝えてください。主催者ページがネット共有にログインしているときに受け付けます。</p>
-      <div style="max-height:45vh;overflow:auto"><table class="std" style="min-width:0"><thead><tr><th class="l">選手</th><th>暗証番号</th></tr></thead><tbody>${ids.map(id=>`<tr><td class="l">${name(id)}</td><td class="num" style="font-size:1.35rem;letter-spacing:.12em">${t.entrants[id].pin}</td></tr>`).join('')}</tbody></table></div>
-      <div class="dlg-actions"><button type="button" class="btn primary" data-act="closeDlg">閉じる</button></div></div>`;
-    dlg.querySelector('#sr-mode').onchange=e=>{t.selfReport=e.target.value||false; save(); render(); toast(t.selfReport?'参加者からの結果入力を受け付けます':'参加者からの結果入力を止めました');};
+    if(!t.pin){t.pin=newPin(); save();}
+    const draw=()=>{
+      dlg.innerHTML=`<div class="dlg-in"><h3>参加者の結果入力</h3>
+        <label>参加者用ページからの結果入力<select id="sr-mode"><option value="">受け付けない（主催者だけが入力）</option><option value="auto" ${t.selfReport==='auto'?'selected':''}>受け付けて、すぐ反映する</option><option value="confirm" ${t.selfReport==='confirm'?'selected':''}>受け付けて、主催者が確認してから反映する</option></select></label>
+        <p class="muted small" style="margin:14px 0 4px">この大会の暗証番号（参加者全員で共通）</p>
+        <div class="num" style="font-size:3rem;font-weight:700;letter-spacing:.15em;color:var(--ball);line-height:1.1">${t.pin}</div>
+        <p class="muted small" style="margin-top:10px">参加者は自分の試合中に、参加者用ページで自分の名前を選び、この番号を入れて結果を送ります。番号は大会ごとに自動で変わります。主催者ページがネット共有にログインしている間に受け付けます。</p>
+        <div class="dlg-actions"><button type="button" class="btn ghost" id="pin-new">番号を変える</button><button type="button" class="btn primary" data-act="closeDlg">閉じる</button></div></div>`;
+      dlg.querySelector('#sr-mode').onchange=e=>{t.selfReport=e.target.value||false; t.badPin=0; save(); render(); toast(t.selfReport?'参加者からの結果入力を受け付けます':'参加者からの結果入力を止めました');};
+      dlg.querySelector('#pin-new').onclick=()=>{t.pin=newPin(); t.badPin=0; save(); render(); draw(); toast('暗証番号を変えました');};
+    };
+    draw();
     dlg.showModal();
   },
   pendOk(id){const t=S.tournament; const x=(t.pending||[]).find(y=>y.id===id); if(!x) return; const m=t.matches.find(y=>y.id===x.matchId);
@@ -908,7 +903,7 @@ function publicState(S) {
   }
   const entrants = {};
   for (const id in t.entrants) { const { pin, ...rest } = t.entrants[id]; entrants[id] = rest; }
-  const { badPin, ...pub } = t;
+  const { badPin, pin: _pin, ...pub } = t;
   return { tournament: { ...pub, entrants }, names };
 }
 let unsubReports = null;

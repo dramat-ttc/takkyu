@@ -323,7 +323,7 @@ function openReport(mid) {
     <p class="muted small">ゲームカウントを選んでください。左の数字が ${N(m.p1)} さん、右の数字が ${N(m.p2)} さんのゲーム数です。</p>
     <div class="quick">${opts.map(([a, b]) => `<button type="button" class="q num" data-q="${a}-${b}" aria-label="${a}対${b}">${a}-${b}</button>`).join('')}</div>
     <details><summary>ゲームごとの点数（入れなくても構いません）</summary><div class="games">${range(2 * W - 1).map(i => `<div class="g"><span class="muted small">第${i + 1}ゲーム</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="0" aria-label="第${i + 1}ゲーム 左"><span>-</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="1" aria-label="第${i + 1}ゲーム 右"></div>`).join('')}</div></details>
-    <label style="margin-top:12px">自分の暗証番号（主催者から聞いた4桁の数字）<input id="rep-pin" class="num" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(pin)}"></label>
+    <label style="margin-top:12px">大会の暗証番号（主催者から聞いた4桁の数字）<input id="rep-pin" class="num" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(pin)}"></label>
     <p class="err" id="rep-err"></p>
     <div class="dlg-actions"><button type="button" class="btn ghost" id="rep-cancel">やめる</button><button type="button" class="btn primary" id="rep-send">送信する</button></div></div>`;
   dlg.querySelectorAll('.q').forEach(b => b.onclick = () => { REP.sel = b.dataset.q.split('-').map(Number); dlg.querySelectorAll('.q').forEach(x => x.classList.toggle('on', x === b)); dlg.querySelector('#rep-err').textContent = ''; });
