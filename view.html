@@ -117,6 +117,28 @@ details summary{cursor:pointer;font-weight:500;padding:4px 0}
 .lot-list li.mine{background:var(--mine);font-weight:700}
 .lot-no{font-size:1.5rem;font-weight:700;color:var(--ball);min-width:2.2ch;text-align:right;line-height:1.2}
 section[id]{scroll-margin-top:110px}
+.btn{font:inherit;font-weight:700;border-radius:8px;padding:.5em 1.05em;border:2px solid transparent;cursor:pointer;min-height:46px;background:var(--chip);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
+.btn.primary{background:var(--ball);color:var(--ball-ink)}
+.btn.ghost{background:transparent;border-color:var(--rule)}
+.btn.wide{width:100%;margin-top:12px}
+.btn:focus-visible,input:focus-visible,.q:focus-visible{outline:3px solid var(--ball);outline-offset:2px}
+.btn[disabled]{opacity:.5}
+input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:7px;padding:.45em .6em;min-height:44px;width:100%}
+.note{margin:12px 0 0;font-size:.92rem;padding:8px 10px;border-radius:7px;background:var(--surface)}
+.note.warn{color:var(--danger)}
+dialog{border:0;border-radius:12px;padding:0;background:var(--surface);color:var(--ink);width:min(480px,calc(100vw - 20px));max-height:calc(100vh - 30px)}
+dialog::backdrop{background:rgba(5,15,25,.55)}
+.dlg-in{padding:18px}
+.vs{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;font-weight:700;font-size:1.15rem;margin:6px 0 10px}
+.vs span:first-child{text-align:right}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+.q{font-size:1.35rem;font-weight:700;min-width:64px;min-height:50px;border-radius:8px;border:2px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer}
+.q.on{background:var(--ball);border-color:var(--ball);color:var(--ball-ink)}
+.games{display:grid;gap:6px;margin-top:8px}
+.g{display:grid;grid-template-columns:5.5em 1fr auto 1fr;gap:8px;align-items:center}
+.g input{text-align:center}
+.err{color:var(--danger);min-height:1.4em;margin:10px 0 0;font-size:.9rem}
+.dlg-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
 </style>
 </head>
 <body>
@@ -131,12 +153,13 @@ section[id]{scroll-margin-top:110px}
     </nav>
   </div>
 </header>
+<dialog id="dlg"></dialog>
 <main id="main"><div class="panel empty"><p class="muted">読み込んでいます…</p></div></main>
 
 <script type="module">
 import { firebaseConfig, tournamentDocId } from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getFirestore, doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, doc, onSnapshot, collection, addDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -144,14 +167,14 @@ const signed = n => n > 0 ? '+' + n : String(n);
 const range = n => Array.from({length: n}, (_, i) => i);
 const ME_KEY = 'tt-view-me';
 let ME = ''; try { ME = localStorage.getItem(ME_KEY) || ''; } catch (e) {}
-let DATA = null, updated = null, errorMsg = '';
+let DATA = null, updated = null, errorMsg = '', db = null, SUB = null, REP = null;
 
 const configured = firebaseConfig && firebaseConfig.apiKey && !String(firebaseConfig.apiKey).startsWith('YOUR') && tournamentDocId;
 if (!configured) {
   errorMsg = 'このページはまだ設定されていません。主催者に確認してください。';
   render();
 } else {
-  const db = getFirestore(initializeApp(firebaseConfig));
+  db = getFirestore(initializeApp(firebaseConfig));
   onSnapshot(doc(db, 'tournaments', tournamentDocId), { includeMetadataChanges: true }, snap => {
     errorMsg = '';
     if (!snap.exists()) { DATA = { tournament: null }; }
@@ -242,6 +265,7 @@ function render() {
     ${t.lottery ? `<section id="lottery-sec" class="panel"><h2>参加賞の抽選結果</h2><ol class="lot-list">${t.lottery.order.filter(id => t.entrants[id]).map((id, i) => `<li class="${isMe(id) ? 'mine' : ''}"><span class="lot-no num">${i + 1}</span><span>${N(id)}</span></li>`).join('')}</ol></section>` : ''}
   </div>`;
 
+  const rb = $('#rep-btn'); if (rb) rb.onclick = () => openReport(rb.dataset.id);
   $('#me-select').onchange = e => { ME = e.target.value; try { localStorage.setItem(ME_KEY, ME); } catch (x) {} render(); };
 }
 
@@ -265,11 +289,77 @@ function meCard(t, st, finished) {
   const waiting = t.matches.filter(m => m.status === 'waiting').sort((a, b) => a.seq - b.seq);
   const wi = waiting.findIndex(m => m.p1 === ME || m.p2 === ME);
   let main;
-  if (p) main = `<span class="num">${p.table}</span> 番卓で試合中<div class="me-sub">相手：${N(opp(p))}</div>`;
+  let extra = '';
+  if (p) { main = `<span class="num">${p.table}</span> 番卓で試合中<div class="me-sub">相手：${N(opp(p))}</div>`; extra = reportBlock(t, p); }
   else if (r) main = `<span class="num">${r.table}</span> 番卓の審判をお願いします<div class="me-sub">${N(r.p1)} 対 ${N(r.p2)}</div>`;
   else if (wi >= 0) main = `次の試合は順番待ち <span class="num">${wi + 1}</span> 番目<div class="me-sub">相手：${N(opp(waiting[wi]))}</div>`;
   else main = `次の組み合わせを待っています`;
-  return `<div class="me-main">${main}</div>${line}${lot}`;
+  return `<div class="me-main">${main}</div>${line}${lot}${extra}`;
+}
+
+function reportBlock(t, m) {
+  if (!t.selfReport) return '';
+  const pend = (t.pending || []).find(x => x.matchId === m.id);
+  if (pend) return `<p class="note">送った結果（${pend.s1}-${pend.s2}）は主催者の確認待ちです。</p>`;
+  let note = '';
+  if (SUB && SUB.mid === m.id) {
+    note = Date.now() - SUB.at < 20000
+      ? `<p class="note">結果（${SUB.s1}-${SUB.s2}）を送信しました。反映されるまで少しお待ちください。</p>`
+      : `<p class="note warn">送った結果がまだ反映されていません。暗証番号を確かめてもう一度送るか、主催者に伝えてください。</p>`;
+  }
+  return `${note}<button class="btn primary wide" id="rep-btn" data-id="${esc(m.id)}">この試合の結果を入力する</button>`;
+}
+
+const dlg = document.getElementById('dlg');
+function openReport(mid) {
+  const t = DATA.tournament; const m = t.matches.find(x => x.id === mid);
+  if (!m || m.status === 'done') return;
+  const W = t.win;
+  REP = { mid, sel: null };
+  const opts = []; for (let l = 0; l < W; l++) opts.push([W, l]); for (let l = W - 1; l >= 0; l--) opts.push([l, W]);
+  let pin = ''; try { pin = localStorage.getItem('tt-view-pin-' + t.id) || ''; } catch (e) {}
+  dlg.innerHTML = `<div class="dlg-in"><h3>試合結果の入力</h3>
+    <div class="vs"><span>${N(m.p1)}</span><span class="muted small">対</span><span>${N(m.p2)}</span></div>
+    <p class="muted small">ゲームカウントを選んでください。左の数字が ${N(m.p1)} さん、右の数字が ${N(m.p2)} さんのゲーム数です。</p>
+    <div class="quick">${opts.map(([a, b]) => `<button type="button" class="q num" data-q="${a}-${b}" aria-label="${a}対${b}">${a}-${b}</button>`).join('')}</div>
+    <details><summary>ゲームごとの点数（入れなくても構いません）</summary><div class="games">${range(2 * W - 1).map(i => `<div class="g"><span class="muted small">第${i + 1}ゲーム</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="0" aria-label="第${i + 1}ゲーム 左"><span>-</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="1" aria-label="第${i + 1}ゲーム 右"></div>`).join('')}</div></details>
+    <label style="margin-top:12px">自分の暗証番号（主催者から聞いた4桁の数字）<input id="rep-pin" class="num" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(pin)}"></label>
+    <p class="err" id="rep-err"></p>
+    <div class="dlg-actions"><button type="button" class="btn ghost" id="rep-cancel">やめる</button><button type="button" class="btn primary" id="rep-send">送信する</button></div></div>`;
+  dlg.querySelectorAll('.q').forEach(b => b.onclick = () => { REP.sel = b.dataset.q.split('-').map(Number); dlg.querySelectorAll('.q').forEach(x => x.classList.toggle('on', x === b)); dlg.querySelector('#rep-err').textContent = ''; });
+  dlg.querySelector('#rep-cancel').onclick = () => dlg.close();
+  dlg.querySelector('#rep-send').onclick = () => sendReport(t, m);
+  dlg.showModal();
+}
+async function sendReport(t, m) {
+  const W = t.win; const err = s => { dlg.querySelector('#rep-err').textContent = s; };
+  const rows = [];
+  for (let i = 0; i < 2 * W - 1; i++) {
+    const a = dlg.querySelector(`[data-g="${i}"][data-s="0"]`).value.trim(), b = dlg.querySelector(`[data-g="${i}"][data-s="1"]`).value.trim();
+    if (a === '' && b === '') continue;
+    if (a === '' || b === '') { err(`第${i + 1}ゲームの点数が片方だけ入っています`); return; }
+    if (+a === +b) { err(`第${i + 1}ゲームが同点になっています`); return; }
+    rows.push([Math.floor(+a), Math.floor(+b)]);
+  }
+  let s1, s2;
+  if (rows.length) { s1 = rows.filter(r => r[0] > r[1]).length; s2 = rows.length - s1; }
+  else if (REP.sel) { [s1, s2] = REP.sel; }
+  else { err('ゲームカウントを選んでください'); return; }
+  if (Math.max(s1, s2) !== W || Math.min(s1, s2) >= W) { err(`どちらかが${W}ゲーム取った結果にしてください（今は${s1}-${s2}）`); return; }
+  if (rows.length && REP.sel && (REP.sel[0] !== s1 || REP.sel[1] !== s2)) { err(`選んだゲームカウントと点数の結果（${s1}-${s2}）が一致しません`); return; }
+  const pin = dlg.querySelector('#rep-pin').value.trim();
+  if (!/^\d{1,8}$/.test(pin)) { err('暗証番号を数字で入力してください'); return; }
+  const btn = dlg.querySelector('#rep-send'); btn.disabled = true; btn.textContent = '送信中…';
+  try {
+    await addDoc(collection(db, 'tournaments', tournamentDocId, 'reports'), { matchId: m.id, s1, s2, games: JSON.stringify(rows), pin, at: serverTimestamp() });
+    try { localStorage.setItem('tt-view-pin-' + t.id, pin); } catch (e) {}
+    SUB = { mid: m.id, at: Date.now(), s1, s2 };
+    setTimeout(render, 20500);
+    dlg.close(); render();
+  } catch (e) {
+    btn.disabled = false; btn.textContent = '送信する';
+    err('送信できませんでした。電波の良い場所でもう一度お試しください。');
+  }
 }
 
 function tableCard(t, n, m) {
