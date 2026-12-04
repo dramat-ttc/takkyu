@@ -387,7 +387,7 @@ function standings(t, g, st, finished) {
   const rows = ids.map((id, i) => {
     const s = st[id], e = t.entrants[id];
     const ch = finished && t.changes && t.changes[id];
-    return `<tr class="${isMe(id) ? 'mine' : ''} ${e.withdrawn ? 'out' : ''}"><td class="num">${i + 1}</td><td class="l"><b>${N(id)}</b> <span class="muted small">${esc(TEAM(id))}</span>${e.withdrawn ? ' <span class="chip">棄権</span>' : ''}</td><td class="num">${s.wins}-${s.losses}</td><td class="num">${s.played ? Math.round(wr(s) * 100) + '%' : '—'}</td><td class="num">${s.gw}-${s.gl}</td>${finished ? `<td class="num">${ch ? `${ch[1]} <span class="${ch[1] > ch[0] ? 'up' : ch[1] < ch[0] ? 'down' : 'muted'}">(${signed(ch[1] - ch[0])})</span>` : ''}</td>` : ''}</tr>`;
+    return `<tr class="${isMe(id) ? 'mine' : ''} ${e.withdrawn ? 'out' : ''}"><td class="num">${i + 1}</td><td class="l"><b>${N(id)}</b> <span class="muted small">${esc(TEAM(id))}</span>${e.late ? ' <span class="chip">途中参加</span>' : ''}${e.withdrawn ? ' <span class="chip">棄権</span>' : ''}</td><td class="num">${s.wins}-${s.losses}</td><td class="num">${s.played ? Math.round(wr(s) * 100) + '%' : '—'}</td><td class="num">${s.gw}-${s.gl}</td>${finished ? `<td class="num">${ch ? `${ch[1]} <span class="${ch[1] > ch[0] ? 'up' : ch[1] < ch[0] ? 'down' : 'muted'}">(${signed(ch[1] - ch[0])})</span>` : ''}</td>` : ''}</tr>`;
   }).join('');
   return `<div class="panel"><h2>${g.name ? esc(g.name) + 'グループの順位' : '順位表'}</h2><p class="muted small">第${g.round}${t.rounds ? '/' + t.rounds : ''}試合まで</p>
     <div class="wrap"><table class="std"><thead><tr><th>順位</th><th class="l">選手</th><th>勝敗</th><th>勝率</th><th>ゲーム</th>${finished ? '<th>レーティング</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div></div>`;

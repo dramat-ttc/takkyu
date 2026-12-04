@@ -339,7 +339,7 @@ function pairNext(t,g){
     if(st[a].opp.has(b)) c+=1e6;
     if(t.avoidTeam){const ta=team(a).trim(),tb=team(b).trim(); if(ta&&ta===tb) c+=1e5;}
     if(roundNo===1){ c+=Math.abs(Math.abs(pos[a]-pos[b])-half)*20; }
-    else{ const d=(wr(st[a])-wr(st[b]))*4; c+=d*d*1000+Math.abs(rating(a)-rating(b))+Math.abs(pos[a]-pos[b])*5; }
+    else{ const pw=x=>st[x].played?wr(st[x]):0.5; const d=(pw(a)-pw(b))*4; c+=d*d*1000+Math.abs(rating(a)-rating(b))+Math.abs(pos[a]-pos[b])*5; }
     return c;
   };
   const pairs=minCostMatching(nodes,cost);
@@ -459,14 +459,44 @@ function recordResult(m,s1,s2,games){
 
 async function withdraw(pid){
   const t=S.tournament;
-  if(t.matches.some(m=>m.status==='playing'&&(m.p1===pid||m.p2===pid))){toast('試合中です。先にその試合の結果を入力してください');return;}
-  if(!await askConfirm(P(pid).name+'さんを棄権にしますか？','残りの組み合わせ済みの試合は相手の不戦勝になります。','棄権にする')) return;
+  const inPlay=t.matches.some(m=>m.status==='playing'&&(m.p1===pid||m.p2===pid));
+  const body=(inPlay?'今やっている試合と、':'')+'組み合わせ済みでまだやっていない試合は、相手の不戦勝になります。これまでの結果は残ります。あとで「復帰させる」で戻すこともできます。';
+  if(!await askConfirm(P(pid).name+'さんを棄権にしますか？',body,'棄権にする')) return;
   t.entrants[pid].withdrawn=true;
   for(const m of t.matches){
     if(m.status==='playing'&&m.ref===pid){m.ref=null;}
-    if(m.status==='waiting'&&(m.p1===pid||m.p2===pid)){m.status='done';m.walkover=true;m.winner=m.p1===pid?m.p2:m.p1;}
+    if((m.status==='waiting'||m.status==='playing')&&m.p2&&(m.p1===pid||m.p2===pid)){
+      if(m.ref) t.entrants[m.ref].refs=Math.max(0,t.entrants[m.ref].refs-1);
+      m.status='done';m.walkover=true;m.winner=m.p1===pid?m.p2:m.p1;m.table=null;m.ref=null;
+    }
   }
+  if(t.pending) t.pending=t.pending.filter(x=>{const m=t.matches.find(y=>y.id===x.matchId);return m&&m.status!=='done';});
+  advance(t); save(); render(); toast(P(pid).name+'さんを棄権にしました');
+}
+function rejoin(pid){
+  const t=S.tournament; t.entrants[pid].withdrawn=false;
+  joinCurrentBye(t,pid);
+  advance(t); save(); render(); toast(P(pid).name+'さんが復帰しました。次の組み合わせから入ります');
+}
+// if the player's group has someone resting this round, pair them up right away
+function joinCurrentBye(t,pid){
+  const g=t.groups.find(x=>x.id===t.entrants[pid].group); if(!g||t.stopped) return false;
+  const bye=t.matches.find(m=>m.groupId===g.id&&m.round===g.round&&m.status==='bye'&&m.p1!==pid);
+  if(!bye||t.matches.some(m=>m.groupId===g.id&&m.round===g.round&&(m.p1===pid||m.p2===pid))) return false;
+  if(t.matches.some(m=>(m.p1===bye.p1&&m.p2===pid)||(m.p2===bye.p1&&m.p1===pid))) return false;
+  bye.p2=pid; bye.status='waiting'; bye.table=null; bye.ref=null; bye.seq=++t.seq;
+  return true;
+}
+function addLate(pid,gid){
+  const t=S.tournament;
+  if(t.entrants[pid]){toast('すでに参加しています');return;}
+  const g=t.groups.find(x=>x.id===gid)||t.groups[0];
+  t.entrants[pid]={start:P(pid).rating,withdrawn:false,refs:0,group:g.id,late:true};
+  g.playerIds.push(pid);
+  if(t.lottery) t.lottery.order.push(pid);
+  const now=joinCurrentBye(t,pid);
   advance(t); save(); render();
+  toast(P(pid).name+'さんを追加しました。'+(now?'休みの人とすぐ試合が組まれます':'次の組み合わせから入ります'));
 }
 
 async function finishTournament(){
@@ -580,8 +610,8 @@ function standingsTable(t,g,st,final){
     const s=st[id],e=t.entrants[id];
     const pts=(s.pw+s.pl)?signed(s.pw-s.pl):'—';
     const tail=final?`<td class="num">${t.changes&&t.changes[id]?ratingChange(t.changes[id]):''}</td>`:
-      `<td>${e.withdrawn?'<span class="chip">棄権</span>':`<button class="btn ghost tiny" data-act="withdraw" data-id="${id}">棄権にする</button>`}</td>`;
-    return `<tr class="${e.withdrawn?'out':''}"><td class="num">${i+1}</td><td class="l"><b>${name(id)}</b> <span class="muted small">${esc(team(id))}</span></td><td class="num">${s.wins}-${s.losses}</td><td class="num">${s.played?Math.round(wr(s)*100)+'%':'—'}</td><td class="num">${s.gw}-${s.gl}</td><td class="num">${pts}</td><td class="num muted">${e.start}</td>${tail}</tr>`;
+      `<td>${e.withdrawn?`<span class="chip">棄権</span> <button class="btn ghost tiny" data-act="rejoin" data-id="${id}">復帰させる</button>`:`<button class="btn ghost tiny" data-act="withdraw" data-id="${id}">棄権にする</button>`}</td>`;
+    return `<tr class="${e.withdrawn?'out':''}"><td class="num">${i+1}</td><td class="l"><b>${name(id)}</b> <span class="muted small">${esc(team(id))}</span>${e.late?' <span class="chip">途中参加</span>':''}</td><td class="num">${s.wins}-${s.losses}</td><td class="num">${s.played?Math.round(wr(s)*100)+'%':'—'}</td><td class="num">${s.gw}-${s.gl}</td><td class="num">${pts}</td><td class="num muted">${e.start}</td>${tail}</tr>`;
   }).join('');
   return `<div class="wrap"><table class="std"><thead><tr><th>順位</th><th class="l">選手</th><th>勝敗</th><th>勝率</th><th>ゲーム</th><th>得失点</th><th>開始時R</th><th>${final?'レーティング':''}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -626,7 +656,7 @@ function runningHTML(t){
   return `<div class="stack">
     <div class="panel run-head">
       <div><h1>${esc(t.name)}</h1><div class="muted small">${esc(t.date)}・${t.tables}卓・${t.rounds?'1人'+t.rounds+'試合':'試合数自由'}・${fmt}・審判${t.autoRef?'あり':'なし'}</div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-act="stopPair" title="今の組み合わせが終わったら、新しい組み合わせを作らずに止めます">${t.stopped?'組み合わせを再開する':'組み合わせを止める'}</button><button class="btn ghost" data-act="pins">${t.selfReport?`参加者入力 受付中・暗証番号&nbsp;<span class="num" style="font-size:1.3rem;letter-spacing:.08em">${t.pin}</span>`:'参加者の結果入力'}</button><button class="btn ghost" data-act="toggleRef">${t.autoRef?'審判をなしにする':'審判を自動でつける'}</button><button class="btn ghost" data-act="finish">大会を締める</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-act="lateAdd">参加者を追加</button><button class="btn ghost" data-act="stopPair" title="今の組み合わせが終わったら、新しい組み合わせを作らずに止めます">${t.stopped?'組み合わせを再開する':'組み合わせを止める'}</button><button class="btn ghost" data-act="pins">${t.selfReport?`参加者入力 受付中・暗証番号&nbsp;<span class="num" style="font-size:1.3rem;letter-spacing:.08em">${t.pin}</span>`:'参加者の結果入力'}</button><button class="btn ghost" data-act="toggleRef">${t.autoRef?'審判をなしにする':'審判を自動でつける'}</button><button class="btn ghost" data-act="finish">大会を締める</button></div>
     </div>
     ${t.stopped&&open?`<div class="banner soft">新しい組み合わせは止めています。残りの試合が終わったら大会を締めてください。</div>`:''}
     ${allDone?`<div class="banner"><span>すべての試合が終わりました。大会を締めるとレーティングが更新されます。</span><button class="btn" data-act="finish">大会を締めてレーティングを更新</button></div>`:''}
@@ -810,6 +840,38 @@ const A={
   },
   pendOk(id){const t=S.tournament; const x=(t.pending||[]).find(y=>y.id===id); if(!x) return; const m=t.matches.find(y=>y.id===x.matchId);
     if(m&&m.status!=='done'){recordResult(m,x.s1,x.s2,x.games); toast('結果を反映しました');} else {t.pending=t.pending.filter(y=>y.id!==id); save(); render();}},
+  rejoin:id=>rejoin(id),
+  lateAdd(){
+    const t=S.tournament; if(!t) return;
+    const free=S.players.filter(p=>!t.entrants[p.id]).sort((a,b)=>a.name.localeCompare(b.name,'ja'));
+    const avg=g=>{const r=g.playerIds.map(id=>t.entrants[id].start);return r.reduce((a,b)=>a+b,0)/Math.max(1,r.length);};
+    const groupSel=t.groups.length>1?`<label style="margin-top:12px">入るグループ<select id="la-group">${t.groups.map(g=>`<option value="${g.id}">${esc(g.name)}グループ（${g.playerIds.length}人・平均R ${Math.round(avg(g))}）</option>`).join('')}</select></label>`:'';
+    dlg.innerHTML=`<div class="dlg-in"><h3>途中から参加者を追加</h3>
+      <p class="muted small">追加した人は、次の組み合わせから試合に入ります。今のラウンドに休みの人がいれば、その人とすぐ試合を組みます。勝敗は0勝0敗から数えます。</p>
+      ${free.length?`<label>登録済みの選手から選ぶ<select id="la-pick"><option value="">（選ばない）</option>${free.map(p=>`<option value="${p.id}">${esc(p.name)}　${esc(p.team)}　R${p.rating}</option>`).join('')}</select></label><p class="muted small" style="margin:10px 0 4px">または、新しく登録して追加する</p>`:''}
+      <div class="form-grid"><label>名前<input id="la-name" autocomplete="off"></label><label>所属（任意）<input id="la-team" autocomplete="off"></label><label>レーティング<input id="la-rating" type="number" value="1000"></label></div>
+      ${groupSel}
+      <p class="err" id="la-err"></p>
+      <div class="dlg-actions"><button type="button" class="btn ghost" data-act="closeDlg">やめる</button><button type="button" class="btn primary" id="la-ok">追加する</button></div></div>`;
+    const gs=dlg.querySelector('#la-group');
+    const fitGroup=r=>{if(!gs) return; let best=t.groups[0]; for(const g of t.groups) if(Math.abs(avg(g)-r)<Math.abs(avg(best)-r)) best=g; gs.value=best.id;};
+    const pick=dlg.querySelector('#la-pick');
+    if(pick) pick.onchange=()=>{const p=P(pick.value); if(p) fitGroup(p.rating);};
+    dlg.querySelector('#la-rating').oninput=e=>fitGroup(+e.target.value||1000);
+    fitGroup(1000);
+    dlg.querySelector('#la-ok').onclick=()=>{
+      let pid=pick&&pick.value;
+      if(!pid){
+        const n=dlg.querySelector('#la-name').value.trim();
+        if(!n){dlg.querySelector('#la-err').textContent='選手を選ぶか、名前を入力してください';return;}
+        const r=parseInt(dlg.querySelector('#la-rating').value,10);
+        const np={id:uid(),name:n,team:dlg.querySelector('#la-team').value.trim(),rating:isNaN(r)?1000:r,games:0,history:[]};
+        S.players.push(np); pid=np.id;
+      }
+      dlg.close(); addLate(pid,gs?gs.value:null);
+    };
+    dlg.showModal();
+  },
   pendNo(id){const t=S.tournament; t.pending=(t.pending||[]).filter(y=>y.id!==id); save(); render(); toast('取り消しました');},
   stopPair(){const t=S.tournament; t.stopped=!t.stopped; if(!t.stopped) advance(t); save(); render(); toast(t.stopped?'新しい組み合わせを止めました':'組み合わせを再開しました');},
   async lottery(){const t=S.tournament; if(!t) return;
