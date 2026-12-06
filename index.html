@@ -197,6 +197,9 @@ input:disabled{opacity:.5}
 .url-box input{flex:1;min-width:200px}
 .login-grid{display:grid;gap:10px;max-width:380px;margin-top:8px}
 .pend{border:2px solid var(--ball)}
+.ml{position:relative}
+.edit-hint{position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:.7rem;color:var(--muted);border:1px solid var(--rule);border-radius:999px;padding:0 .5em;background:var(--surface)}
+@media (hover:hover){.edit-hint{opacity:0}button.ml:hover .edit-hint,button.ml:focus-visible .edit-hint{opacity:1}}
 .board-pin{font-size:1.05rem;font-weight:500}
 .board-pin .num{font-size:2.2rem;font-weight:700;color:var(--ball);letter-spacing:.08em;margin-left:6px}
 .archive li{padding:10px 0;border-bottom:1px solid var(--rule)}
@@ -416,7 +419,7 @@ function handleReport(r){
     save(); render(); toast(P(m.p1)?.name+'さんと'+P(m.p2)?.name+'さんの試合の結果が届きました（確認待ち）');
     return 'pending';
   }
-  recordResult(m,s1,s2,games);
+  recordResult(m,s1,s2,games,'p');
   toast('参加者から結果が届きました：'+P(m.p1)?.name+' '+s1+'-'+s2+' '+P(m.p2)?.name);
   return 'applied';
 }
@@ -450,10 +453,11 @@ function startTournament(){
   toast('第1試合の組み合わせを作りました');
 }
 
-function recordResult(m,s1,s2,games){
+function recordResult(m,s1,s2,games,by){
   const t=S.tournament;
+  m.doneAt=Date.now(); m.by=by||'o';
   if(t.pending) t.pending=t.pending.filter(x=>x.matchId!==m.id);
-  m.s1=s1; m.s2=s2; m.games=games; m.winner=s1>s2?m.p1:m.p2; m.status='done';
+  m.s1=s1; m.s2=s2; m.games=games; m.winner=s1>s2?m.p1:m.p2; m.status='done'; m.walkover=false;
   advance(t); save(); render();
 }
 
@@ -617,13 +621,21 @@ function standingsTable(t,g,st,final){
 }
 function ratingChange([b,a]){const d=a-b;return `${a} <span class="${d>0?'up':d<0?'down':'muted'}">(${signed(d)})</span>`;}
 
+function recentHTML(t){
+  const done=t.matches.filter(m=>m.status==='done'&&m.p2&&m.doneAt).sort((a,b)=>b.doneAt-a.doneAt).slice(0,6);
+  if(!done.length) return '';
+  return `<div class="panel"><h2>最近入力した結果</h2><ul class="queue">${done.map(m=>{
+    const sc=m.walkover?'<span class="chip">不戦勝</span>':`<span class="num" style="font-size:1.15rem">${m.s1}-${m.s2}</span>`;
+    return `<li style="grid-template-columns:1fr auto;align-items:center"><span><span class="${m.winner===m.p1?'who':''}">${name(m.p1)}</span>　${sc}　<span class="${m.winner===m.p2?'who':''}">${name(m.p2)}</span>${m.by==='p'?' <span class="chip">参加者入力</span>':''}</span><button class="btn ghost tiny" data-act="result" data-id="${m.id}">修正</button></li>`;}).join('')}</ul>
+    <p class="muted small" style="margin-top:6px">古い結果は、下の順位表の「対戦結果」の各試合を押すと修正できます。</p></div>`;
+}
+
 function matchLine(t,m){
   if(m.status==='bye') return `<li><div class="ml static"><span>${name(m.p1)}</span><span class="sc"><span class="chip">休み</span></span><span></span></div></li>`;
   const w=m.status==='done'?m.winner:null;
   const score=m.status==='done'?(m.walkover?'<span class="chip">不戦勝</span>':`${m.s1}-${m.s2}`):m.status==='playing'?`${m.table}番卓で試合中`:'待ち';
   const inner=`<span class="${w===m.p1?'w':''}">${name(m.p1)}</span><span class="sc num ${m.status}">${score}</span><span class="${w===m.p2?'w':''}">${name(m.p2)}</span>`;
-  if(m.walkover) return `<li><div class="ml static">${inner}</div></li>`;
-  return `<li><button class="ml" data-act="result" data-id="${m.id}" title="結果を入力・修正">${inner}</button></li>`;
+  return `<li><button class="ml" data-act="result" data-id="${m.id}" title="結果を入力・修正">${inner}${m.status==='done'?'<span class="edit-hint">修正</span>':''}</button></li>`;
 }
 
 function groupPanel(t,g,st,final){
@@ -663,7 +675,7 @@ function runningHTML(t){
     ${pendingHTML(t)}
     <div class="run-grid">
       <div class="panel"><h2>卓</h2><div class="tables">${range(t.tables).map(i=>tableCard(t,i+1,playing.find(m=>m.table===i+1),true)).join('')}</div></div>
-      <div class="panel"><h2>次に入る試合</h2>${queueHTML(t,12)}</div>
+      <div class="stack"><div class="panel"><h2>次に入る試合</h2>${queueHTML(t,12)}</div>${recentHTML(t)}</div>
     </div>
     <div class="groups ${t.groups.length>1?'multi':''}">${t.groups.map(g=>groupPanel(t,g,st,false)).join('')}</div>
     ${lotteryPanel(t)}
@@ -765,7 +777,7 @@ function askConfirm(title,body,okLabel,danger){
 const dlg=$('#dlg'); let cur=null;
 function openResult(mid){
   const t=S.tournament; if(!t||t.status!=='running') return;
-  const m=t.matches.find(x=>x.id===mid); if(!m||!m.p2||m.walkover) return;
+  const m=t.matches.find(x=>x.id===mid); if(!m||!m.p2) return;
   const W=t.win;
   cur={mid,sel:m.status==='done'?[m.s1,m.s2]:null};
   const opts=[]; for(let l=0;l<W;l++) opts.push([W,l]); for(let l=W-1;l>=0;l--) opts.push([l,W]);
@@ -779,7 +791,8 @@ function openResult(mid){
       <div class="games">${range(2*W-1).map(i=>`<div class="g"><span class="muted small">第${i+1}ゲーム</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="0" value="${m.games?.[i]?.[0]??''}" aria-label="第${i+1}ゲーム 左の選手"><span>-</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="1" value="${m.games?.[i]?.[1]??''}" aria-label="第${i+1}ゲーム 右の選手"></div>`).join('')}</div>
     </details>
     <p class="err" id="dlg-err"></p>
-    <div class="dlg-actions"><button type="button" class="btn ghost" data-act="closeDlg">やめる</button><button type="button" class="btn primary" data-act="saveResult">結果を保存</button></div>
+    ${m.status==='done'?`<p class="muted small">入力済みの結果を修正しています${m.walkover?'（今は不戦勝）':`（今は ${m.s1}-${m.s2}）`}。保存すると順位とこの後の組み合わせに反映されます。すでに組まれた次の試合はそのまま残ります。</p>`:''}
+    <div class="dlg-actions">${m.status==='done'?`<button type="button" class="btn danger" data-act="undoResult" style="margin-right:auto">結果を取り消す</button>`:''}<button type="button" class="btn ghost" data-act="closeDlg">やめる</button><button type="button" class="btn primary" data-act="saveResult">${m.status==='done'?'修正を保存':'結果を保存'}</button></div>
   </div>`;
   dlg.showModal();
 }
@@ -839,8 +852,17 @@ const A={
     dlg.showModal();
   },
   pendOk(id){const t=S.tournament; const x=(t.pending||[]).find(y=>y.id===id); if(!x) return; const m=t.matches.find(y=>y.id===x.matchId);
-    if(m&&m.status!=='done'){recordResult(m,x.s1,x.s2,x.games); toast('結果を反映しました');} else {t.pending=t.pending.filter(y=>y.id!==id); save(); render();}},
+    if(m&&m.status!=='done'){recordResult(m,x.s1,x.s2,x.games,'p'); toast('結果を反映しました');} else {t.pending=t.pending.filter(y=>y.id!==id); save(); render();}},
   rejoin:id=>rejoin(id),
+  async undoResult(){
+    const t=S.tournament; const m=t.matches.find(x=>x.id===cur.mid); if(!m) return;
+    dlg.close();
+    if(t.entrants[m.p1].withdrawn||t.entrants[m.p2].withdrawn){toast('棄権した人がいる試合は取り消せません。結果を入れて修正してください');return;}
+    if(!await askConfirm('この結果を取り消しますか？',`${P(m.p1)?.name}さんと${P(m.p2)?.name}さんの試合を「まだやっていない」状態に戻し、順番待ちの最後に入れます。`,'結果を取り消す',true)) return;
+    for(const k of ['s1','s2','games','winner','doneAt','by']) delete m[k];
+    m.walkover=false; m.status='waiting'; m.table=null; m.ref=null; m.seq=++t.seq;
+    advance(t); save(); render(); toast('結果を取り消しました');
+  },
   lateAdd(){
     const t=S.tournament; if(!t) return;
     const free=S.players.filter(p=>!t.entrants[p.id]).sort((a,b)=>a.name.localeCompare(b.name,'ja'));

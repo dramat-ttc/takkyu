@@ -300,11 +300,12 @@ function meCard(t, st, finished) {
 function reportBlock(t, m) {
   if (!t.selfReport) return '';
   const pend = (t.pending || []).find(x => x.matchId === m.id);
-  if (pend) return `<p class="note">送った結果（${pend.s1}-${pend.s2}）は主催者の確認待ちです。</p>`;
+  const mine = (a, b) => m.p2 === ME ? `${b}-${a}` : `${a}-${b}`;
+  if (pend) return `<p class="note">送った結果（自分 ${mine(pend.s1, pend.s2)} 相手）は主催者の確認待ちです。</p>`;
   let note = '';
   if (SUB && SUB.mid === m.id) {
     note = Date.now() - SUB.at < 20000
-      ? `<p class="note">結果（${SUB.s1}-${SUB.s2}）を送信しました。反映されるまで少しお待ちください。</p>`
+      ? `<p class="note">結果（自分 ${mine(SUB.s1, SUB.s2)} 相手）を送信しました。反映されるまで少しお待ちください。</p>`
       : `<p class="note warn">送った結果がまだ反映されていません。暗証番号を確かめてもう一度送るか、主催者に伝えてください。</p>`;
   }
   return `${note}<button class="btn primary wide" id="rep-btn" data-id="${esc(m.id)}">この試合の結果を入力する</button>`;
@@ -315,12 +316,14 @@ function openReport(mid) {
   const t = DATA.tournament; const m = t.matches.find(x => x.id === mid);
   if (!m || m.status === 'done') return;
   const W = t.win;
-  REP = { mid, sel: null };
+  const flip = ME === m.p2;               // show the viewer on the left
+  const L = flip ? m.p2 : m.p1, R = flip ? m.p1 : m.p2;
+  REP = { mid, sel: null, flip };
   const opts = []; for (let l = 0; l < W; l++) opts.push([W, l]); for (let l = W - 1; l >= 0; l--) opts.push([l, W]);
   let pin = ''; try { pin = localStorage.getItem('tt-view-pin-' + t.id) || ''; } catch (e) {}
   dlg.innerHTML = `<div class="dlg-in"><h3>試合結果の入力</h3>
-    <div class="vs"><span>${N(m.p1)}</span><span class="muted small">対</span><span>${N(m.p2)}</span></div>
-    <p class="muted small">ゲームカウントを選んでください。左の数字が ${N(m.p1)} さん、右の数字が ${N(m.p2)} さんのゲーム数です。</p>
+    <div class="vs"><span>${N(L)}${L === ME ? '<br><span class="chip">自分</span>' : ''}</span><span class="muted small">対</span><span>${N(R)}</span></div>
+    <p class="muted small">ゲームカウントを選んでください。<b>左の数字が ${N(L)} さん${L === ME ? '（自分）' : ''}</b>、右の数字が ${N(R)} さんのゲーム数です。</p>
     <div class="quick">${opts.map(([a, b]) => `<button type="button" class="q num" data-q="${a}-${b}" aria-label="${a}対${b}">${a}-${b}</button>`).join('')}</div>
     <details><summary>ゲームごとの点数（入れなくても構いません）</summary><div class="games">${range(2 * W - 1).map(i => `<div class="g"><span class="muted small">第${i + 1}ゲーム</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="0" aria-label="第${i + 1}ゲーム 左"><span>-</span><input class="num" type="number" inputmode="numeric" min="0" data-g="${i}" data-s="1" aria-label="第${i + 1}ゲーム 右"></div>`).join('')}</div></details>
     <label style="margin-top:12px">大会の暗証番号（主催者から聞いた4桁の数字）<input id="rep-pin" class="num" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(pin)}"></label>
@@ -347,6 +350,7 @@ async function sendReport(t, m) {
   else { err('ゲームカウントを選んでください'); return; }
   if (Math.max(s1, s2) !== W || Math.min(s1, s2) >= W) { err(`どちらかが${W}ゲーム取った結果にしてください（今は${s1}-${s2}）`); return; }
   if (rows.length && REP.sel && (REP.sel[0] !== s1 || REP.sel[1] !== s2)) { err(`選んだゲームカウントと点数の結果（${s1}-${s2}）が一致しません`); return; }
+  if (REP.flip) { [s1, s2] = [s2, s1]; for (const r of rows) r.reverse(); }   // back to the organizer's order
   const pin = dlg.querySelector('#rep-pin').value.trim();
   if (!/^\d{1,8}$/.test(pin)) { err('暗証番号を数字で入力してください'); return; }
   const btn = dlg.querySelector('#rep-send'); btn.disabled = true; btn.textContent = '送信中…';
