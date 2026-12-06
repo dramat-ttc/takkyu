@@ -203,6 +203,10 @@ fieldset.opt legend{font-weight:700;padding:0 6px}
 .rad input{width:20px;height:20px;min-height:20px;margin:0;accent-color:var(--ball);flex:none}
 .rad input:disabled+*{opacity:.5}
 label.rad:has(input:disabled){opacity:.5;cursor:default}
+.gtab{display:flex;align-items:center;gap:6px;margin:4px 0;color:var(--ink);font-size:.85rem}
+.gtab input{width:64px;min-height:34px;padding:.2em .4em;text-align:center}
+.gboard .tables{margin-top:8px}
+.qh{font-size:.9rem;color:var(--muted);font-weight:500;margin:14px 0 2px}
 .lbl{font-size:.85rem;color:var(--muted);margin:10px 0 2px}
 .sub{border-left:3px solid var(--ball);padding-left:12px;margin:6px 0 0 8px}
 .entrant-list li.ent{display:flex;align-items:center;gap:8px}
@@ -401,10 +405,14 @@ function assignTables(t){
   const occupied=new Set(t.matches.filter(m=>m.status==='playing').map(m=>m.table));
   const busy=busySet(t);
   const waiting=t.matches.filter(m=>m.status==='waiting').sort((a,b)=>a.seq-b.seq);
+  const owner={};
+  if(t.splitTables) for(const g of t.groups) for(const n of (g.tables||[])) owner[n]=g.id;
   for(let tb=1;tb<=t.tables;tb++){
     if(occupied.has(tb)) continue;
-    const m=waiting.find(x=>x.status==='waiting'&&!busy.has(x.p1)&&!busy.has(x.p2));
-    if(!m) break;
+    const ok=x=>x.status==='waiting'&&!busy.has(x.p1)&&!busy.has(x.p2);
+    let m=waiting.find(x=>ok(x)&&(!owner[tb]||x.groupId===owner[tb]));
+    if(!m&&owner[tb]&&t.shareIdle) m=waiting.find(ok);
+    if(!m) continue;
     m.status='playing'; m.table=tb; busy.add(m.p1); busy.add(m.p2);
     if(t.autoRef){const r=pickRef(t,m,busy); if(r){m.ref=r;busy.add(r);t.entrants[r].refs++;}}
   }
@@ -447,6 +455,17 @@ function pendingHTML(t){
 }
 
 // split the selected players into groups by the chosen method
+// how many tables each group gets (setup screen)
+function groupTableCounts(s,plan){
+  const n=plan.count; let a=Array.isArray(s.groupTables)?s.groupTables.slice(0,n):[];
+  if(a.length!==n||a.some(x=>!(x>=1))){
+    const total=Math.max(n,+s.tables||n), people=plan.groups.reduce((x,g)=>x+g.length,0)||1;
+    a=plan.groups.map(g=>Math.max(1,Math.floor(total*g.length/people)));
+    let left=total-a.reduce((x,y)=>x+y,0); for(let i=0;left>0;i=(i+1)%n,left--) a[i]++;
+    s.groupTables=a;
+  }
+  return a;
+}
 function planGroups(s,ids){
   const byR=ids.slice().sort((a,b)=>P(b).rating-P(a).rating);
   const n=byR.length, count=s.grouping?Math.max(1,Math.ceil(n/Math.max(2,+s.groupSize||8))):1;
@@ -481,9 +500,12 @@ function startTournament(){
   const plan=planGroups(s,ids);
   if(plan.error){toast(plan.error);return;}
   const groups=plan.groups.map((g,i)=>({id:uid(),name:plan.count>1?String.fromCharCode(65+i):'',playerIds:g.slice().sort((a,b)=>P(b).rating-P(a).rating),round:0}));
+  const split=!!(s.grouping&&s.splitTables&&groups.length>1);
+  let totalTables=Math.max(1,+s.tables||1);
+  if(split){const c=groupTableCounts(s,plan); let k=1; groups.forEach((g,i)=>{g.tables=range(c[i]).map(j=>k+j); k+=c[i];}); totalTables=k-1;}
   const entrants={};
   for(const g of groups) for(const id of g.playerIds) entrants[id]={start:P(id).rating,withdrawn:false,refs:0,group:g.id};
-  const t={id:uid(),name:s.name.trim()||'練習大会',date:s.date||today(),tables:Math.max(1,+s.tables||1),rounds:s.unlimited?0:Math.max(1,+s.rounds||1),stopped:false,lottery:null,win:+s.win||3,
+  const t={id:uid(),name:s.name.trim()||'練習大会',date:s.date||today(),tables:totalTables,splitTables:split,shareIdle:!!s.shareIdle,rounds:s.unlimited?0:Math.max(1,+s.rounds||1),stopped:false,lottery:null,win:+s.win||3,
     avoidTeam:!!s.avoidTeam,autoRef:!!s.autoRef,selfReport:s.selfReport||false,pin:newPin(),pinOff:s.pinOn===false,pending:[],badPin:0,status:'running',groups,entrants,matches:[],seq:0};
   S.tournament=t;
   advance(t);
@@ -596,14 +618,17 @@ function setupHTML(){
   const opt=(v,l)=>`<option value="${v}" ${+s.win===v?'selected':''}>${l}</option>`;
   const gOf={}; plan.groups.forEach((g,i)=>g.forEach(id=>gOf[id]=i));
   const list=S.players.slice().sort((a,b)=>b.rating-a.rating).map(p=>`<li class="ent"><label><input type="checkbox" data-sel="${p.id}" ${s.sel[p.id]?'checked':''}><span>${esc(p.name)} <span class="muted small">${esc(p.team)}</span></span><span class="num muted">${p.rating}</span></label>${s.sel[p.id]&&gc>1?(gm==='manual'?`<select class="gsel" data-gman="${p.id}" aria-label="${esc(p.name)}さんのグループ">${range(gc).map(i=>`<option value="${i}" ${gOf[p.id]===i?'selected':''}>${letter(i)}</option>`).join('')}</select>`:`<span class="gtag">${letter(gOf[p.id])}</span>`):''}</li>`).join('');
-  const preview=gc>1?`<div class="gprev">${plan.groups.map((g,i)=>`<div><b>${letter(i)}グループ</b> <span class="muted small">${g.length}人</span><div class="small">${g.map(id=>esc(P(id).name)).join('、')||'<span class="muted">（まだいません）</span>'}</div></div>`).join('')}</div>`:'';
+  const split=s.grouping&&s.splitTables&&gc>1;
+  const gt=split?groupTableCounts(s,plan):null;
+  let tno=1;
+  const preview=gc>1?`<div class="gprev">${plan.groups.map((g,i)=>{const a=tno; if(split) tno+=gt[i]; return `<div><b>${letter(i)}グループ</b> <span class="muted small">${g.length}人</span>${split?`<label class="gtab">卓の数 <input type="number" min="1" max="40" data-gtab="${i}" value="${gt[i]}"> <span class="muted small">${gt[i]>1?`${a}〜${a+gt[i]-1}`:a}番卓</span></label>`:''}<div class="small">${g.map(id=>esc(P(id).name)).join('、')||'<span class="muted">（まだいません）</span>'}</div></div>`;}).join('')}</div>${split?`<p class="muted small">卓は合計${gt.reduce((a,b)=>a+b,0)}台使います（「使える卓の数」は自動でこの合計になります）。</p>`:''}`:'';
   return `<div class="setup">
   <div class="panel">
     <h2>大会の設定</h2>
     <div class="form-grid">
       <label>大会名<input data-set="name" value="${esc(s.name)}" placeholder="例：11月の練習大会"></label>
       <label>日付<input data-set="date" type="date" value="${esc(s.date)}"></label>
-      <label>使える卓の数<input data-set="tables" type="number" min="1" max="60" value="${esc(s.tables)}"></label>
+      <label>使える卓の数<input data-set="tables" type="number" min="1" max="60" value="${esc(s.tables)}" ${s.grouping&&s.splitTables?'disabled title="グループごとの卓の数の合計になります"':''}></label>
       <label>1人あたりの試合数<input data-set="rounds" type="number" min="1" max="15" value="${esc(s.rounds)}" ${s.unlimited?'disabled':''}></label>
       <label>試合形式<select data-set="win">${opt(1,'1ゲームマッチ（1ゲーム先取）')}${opt(2,'3ゲームマッチ（2ゲーム先取）')}${opt(3,'5ゲームマッチ（3ゲーム先取）')}${opt(4,'7ゲームマッチ（4ゲーム先取）')}</select></label>
     </div>
@@ -620,6 +645,10 @@ function setupHTML(){
         ${radio('groupMode','rating','レート順（強い人から順にA・B・C…）',gm==='rating')}
         ${radio('groupMode','random','完全ランダム（くじ引き）',gm==='random')}
         ${radio('groupMode','manual','手動（選手ごとに選ぶ）',gm==='manual')}
+        <p class="lbl">卓</p>
+        ${radio('splitTables','0','全グループで共有する（空いた卓から順に使う）',!s.splitTables)}
+        ${radio('splitTables','1','グループごとに分ける（卓の数は参加者欄で決める）',!!s.splitTables)}
+        <label class="check" ${s.splitTables?'':'hidden'}><input type="checkbox" data-set="shareIdle" ${s.shareIdle?'checked':''}>自分のグループに待ちの試合がないときは、他のグループが卓を借りる</label>
       </div>
     </fieldset>
     <fieldset class="opt">
@@ -662,14 +691,14 @@ function tableCard(t,n,m,controls){
   </div>`;
 }
 
-function queueHTML(t,limit){
-  const waiting=t.matches.filter(m=>m.status==='waiting').sort((a,b)=>a.seq-b.seq);
+function queueHTML(t,limit,gid){
+  const waiting=t.matches.filter(m=>m.status==='waiting'&&(!gid||m.groupId===gid)).sort((a,b)=>a.seq-b.seq);
   if(!waiting.length) return `<p class="muted small">順番待ちの試合はありません。</p>`;
   const busy=busySet(t);
   const items=waiting.slice(0,limit).map((m,i)=>{
     const g=groupOf(t,m);
     const b=[m.p1,m.p2].filter(id=>busy.has(id)).map(id=>P(id)?.name+'さんが試合中か審判中');
-    return `<li><span class="qn num">${i+1}</span><span><span class="who">${name(m.p1)}　対　${name(m.p2)}</span> <span class="muted small">${g.name?esc(g.name)+'・':''}第${m.round}試合</span></span>${b.length?`<span class="why">${esc(b.join('、'))}</span>`:''}</li>`;
+    return `<li><span class="qn num">${i+1}</span><span><span class="who">${name(m.p1)}　対　${name(m.p2)}</span> <span class="muted small">${g.name&&!gid?esc(g.name)+'・':''}第${m.round}試合</span></span>${b.length?`<span class="why">${esc(b.join('、'))}</span>`:''}</li>`;
   }).join('');
   const more=waiting.length>limit?`<p class="muted small">ほかに${waiting.length-limit}試合</p>`:'';
   return `<ul class="queue">${items}</ul>${more}`;
@@ -725,6 +754,26 @@ function lotteryPanel(t,big){
   return `<div class="panel lottery ${big?'big':''}"><div class="row-between"><h2>参加賞の抽選結果</h2>${big?'':`<button class="btn ghost small" data-act="lottery">抽選し直す</button>`}</div><ol class="lot-list">${items}</ol></div>`;
 }
 
+const tableRange=a=>{if(!a||!a.length) return '';const s=a.slice().sort((x,y)=>x-y);return s.length===1?`${s[0]}番卓`:(s[s.length-1]-s[0]===s.length-1?`${s[0]}〜${s[s.length-1]}番卓`:s.join('・')+'番卓');};
+// one group's tables and waiting matches
+function groupBoard(t,g,controls,limit){
+  const playing=t.matches.filter(m=>m.status==='playing');
+  const nums=t.splitTables?(g.tables||[]):playing.filter(m=>m.groupId===g.id).map(m=>m.table).sort((a,b)=>a-b);
+  const guests=t.splitTables?playing.filter(m=>m.groupId===g.id&&!(g.tables||[]).includes(m.table)).map(m=>m.table):[];
+  const cards=nums.concat(guests).map(n=>{const m=playing.find(x=>x.table===n);return tableCard(t,n,m&&(m.groupId===g.id||!t.splitTables)?m:(m?m:null),controls);}).join('');
+  return `<div class="panel gboard"><div class="row-between"><h2>${esc(g.name)}グループ</h2><span class="muted small">${t.splitTables?tableRange(g.tables)+'を使用':'空いた卓を全グループで共有'}・第${g.round}${t.rounds?'/'+t.rounds:''}試合</span></div>
+    ${cards?`<div class="tables">${cards}</div>`:`<p class="muted small">今は試合中の卓はありません。</p>`}
+    <h3 class="qh">次に入る試合</h3>${queueHTML(t,limit,g.id)}</div>`;
+}
+function freeTablesHTML(t,controls){
+  const used=new Set(t.matches.filter(m=>m.status==='playing').map(m=>m.table));
+  const owned=new Set(t.splitTables?t.groups.flatMap(g=>g.tables||[]):[]);
+  const free=range(t.tables).map(i=>i+1).filter(n=>!used.has(n)&&!owned.has(n));
+  const shared=t.splitTables?free:range(t.tables).map(i=>i+1).filter(n=>!used.has(n));
+  if(!shared.length) return '';
+  return `<div class="panel"><h2>${t.splitTables?'どのグループにも割り当てていない卓':'空いている卓'}</h2><p class="num" style="font-size:1.3rem;margin:0">${shared.join('・')}番卓</p></div>`;
+}
+
 function runningHTML(t){
   if(!t.pin){t.pin=newPin(); save();}
   const st=stats(t);
@@ -735,15 +784,16 @@ function runningHTML(t){
   return `<div class="stack">
     <div class="panel run-head">
       <div><h1>${esc(t.name)}</h1><div class="muted small">${esc(t.date)}・${t.tables}卓・${t.rounds?'1人'+t.rounds+'試合':'試合数自由'}・${fmt}・審判${t.autoRef?'あり':'なし'}</div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-act="lateAdd">参加者を追加</button><button class="btn ghost" data-act="stopPair" title="今の組み合わせが終わったら、新しい組み合わせを作らずに止めます">${t.stopped?'組み合わせを再開する':'組み合わせを止める'}</button><button class="btn ghost" data-act="pins">${t.selfReport?(t.pinOff?'参加者入力 受付中・暗証番号なし':`参加者入力 受付中・暗証番号&nbsp;<span class="num" style="font-size:1.3rem;letter-spacing:.08em">${t.pin}</span>`):'参加者の結果入力'}</button><button class="btn ghost" data-act="toggleRef">${t.autoRef?'審判をなしにする':'審判を自動でつける'}</button><button class="btn ghost" data-act="finish">大会を締める</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-act="lateAdd">参加者を追加</button>${t.groups.length>1?'<button class="btn ghost" data-act="tableAlloc">卓の割り当て</button>':''}<button class="btn ghost" data-act="stopPair" title="今の組み合わせが終わったら、新しい組み合わせを作らずに止めます">${t.stopped?'組み合わせを再開する':'組み合わせを止める'}</button><button class="btn ghost" data-act="pins">${t.selfReport?(t.pinOff?'参加者入力 受付中・暗証番号なし':`参加者入力 受付中・暗証番号&nbsp;<span class="num" style="font-size:1.3rem;letter-spacing:.08em">${t.pin}</span>`):'参加者の結果入力'}</button><button class="btn ghost" data-act="toggleRef">${t.autoRef?'審判をなしにする':'審判を自動でつける'}</button><button class="btn ghost" data-act="finish">大会を締める</button></div>
     </div>
     ${t.stopped&&open?`<div class="banner soft">新しい組み合わせは止めています。残りの試合が終わったら大会を締めてください。</div>`:''}
     ${allDone?`<div class="banner"><span>すべての試合が終わりました。大会を締めるとレーティングが更新されます。</span><button class="btn" data-act="finish">大会を締めてレーティングを更新</button></div>`:''}
     ${pendingHTML(t)}
+    ${t.groups.length>1?`<div class="run-grid"><div class="stack">${t.groups.map(g=>groupBoard(t,g,true,6)).join('')}${freeTablesHTML(t,true)}</div><div class="stack">${recentHTML(t)}</div></div>`:`
     <div class="run-grid">
       <div class="panel"><h2>卓</h2><div class="tables">${range(t.tables).map(i=>tableCard(t,i+1,playing.find(m=>m.table===i+1),true)).join('')}</div></div>
       <div class="stack"><div class="panel"><h2>次に入る試合</h2>${queueHTML(t,12)}</div>${recentHTML(t)}</div>
-    </div>
+    </div>`}
     <div class="groups ${t.groups.length>1?'multi':''}">${t.groups.map(g=>groupPanel(t,g,st,false)).join('')}</div>
     ${lotteryPanel(t)}
   </div>`;
@@ -764,8 +814,9 @@ function renderBoard(){
   if(!t||t.status!=='running'){el.innerHTML=(t&&t.lottery)?`<div class="board-head"><h1>${esc(t.name)}</h1><button class="btn ghost" data-act="fullscreen">全画面で表示</button></div>${lotteryPanel(t,true)}`:`<div class="panel empty"><h2>表示する大会がありません</h2><p class="muted">「進行」タブで大会を始めると、ここに会場向けの対戦表が出ます。</p></div>`;return;}
   const playing=t.matches.filter(m=>m.status==='playing');
   el.innerHTML=`<div class="board-head"><h1>${esc(t.name)}</h1>${t.selfReport&&!t.pinOff?`<div class="board-pin">結果入力の暗証番号 <span class="num">${t.pin}</span></div>`:''}<button class="btn ghost" data-act="fullscreen">全画面で表示</button></div>
+    ${t.groups.length>1?`<div class="stack">${t.groups.map(g=>groupBoard(t,g,false,5)).join('')}</div>`:`
     <div class="tables">${range(t.tables).map(i=>tableCard(t,i+1,playing.find(m=>m.table===i+1),false)).join('')}</div>
-    <div class="panel board-next"><h2>次の試合</h2>${queueHTML(t,8)}</div>${t.lottery?`<div class="board-next">${lotteryPanel(t,true)}</div>`:''}`;
+    <div class="panel board-next"><h2>次の試合</h2>${queueHTML(t,8)}</div>`}${t.lottery?`<div class="board-next">${lotteryPanel(t,true)}</div>`:''}`;
 }
 
 function renderPlayers(){
@@ -926,6 +977,38 @@ const A={
   pendOk(id){const t=S.tournament; const x=(t.pending||[]).find(y=>y.id===id); if(!x) return; const m=t.matches.find(y=>y.id===x.matchId);
     if(m&&m.status!=='done'){recordResult(m,x.s1,x.s2,x.games,'p'); toast('結果を反映しました');} else {t.pending=t.pending.filter(y=>y.id!==id); save(); render();}},
   rejoin:id=>rejoin(id),
+  tableAlloc(){
+    const t=S.tournament; if(!t) return;
+    const cnt=t.groups.map(g=>t.splitTables?(g.tables||[]).length:Math.max(1,Math.round(t.tables/t.groups.length)));
+    const draw=()=>{
+      let k=1;
+      dlg.innerHTML=`<div class="dlg-in"><h3>卓の割り当て</h3>
+        <label class="rad"><input type="radio" name="ta-mode" value="0" ${t.splitTables?'':'checked'}>全グループで共有する（空いた卓から順に使う）</label>
+        <label class="rad"><input type="radio" name="ta-mode" value="1" ${t.splitTables?'checked':''}>グループごとに分ける</label>
+        <div id="ta-split" ${t.splitTables?'':'hidden'}>
+          ${t.groups.map((g,i)=>{const a=k;k+=cnt[i];return `<label class="gtab" style="font-size:1rem">${esc(g.name)}グループ <input type="number" min="0" max="40" data-ta="${i}" value="${cnt[i]}"> 台 <span class="muted small">${cnt[i]?(cnt[i]>1?`${a}〜${a+cnt[i]-1}`:a)+'番卓':'なし'}</span></label>`;}).join('')}
+          <label class="check"><input type="checkbox" id="ta-share" ${t.shareIdle?'checked':''}>自分のグループに待ちの試合がないときは、他のグループが卓を借りる</label>
+        </div>
+        <label id="ta-total-l" ${t.splitTables?'hidden':''} style="margin-top:8px">使える卓の数<input type="number" id="ta-total" min="1" max="60" value="${t.tables}"></label>
+        <p class="muted small" style="margin-top:10px">試合中の卓はそのまま続き、次に空いたときから新しい割り当てになります。</p>
+        <p class="err" id="ta-err"></p>
+        <div class="dlg-actions"><button type="button" class="btn ghost" data-act="closeDlg">やめる</button><button type="button" class="btn primary" id="ta-ok">保存する</button></div></div>`;
+      dlg.querySelectorAll('[name=ta-mode]').forEach(r=>r.onchange=()=>{t.__mode=r.value; dlg.querySelector('#ta-split').hidden=r.value!=='1'; dlg.querySelector('#ta-total-l').hidden=r.value==='1';});
+      dlg.querySelectorAll('[data-ta]').forEach(inp=>inp.onchange=()=>{cnt[+inp.dataset.ta]=Math.max(0,parseInt(inp.value,10)||0); const keep=dlg.querySelector('[name=ta-mode]:checked').value; draw(); dlg.querySelector(`[name=ta-mode][value="${keep}"]`).checked=true;});
+      dlg.querySelector('#ta-ok').onclick=()=>{
+        const split=dlg.querySelector('[name=ta-mode]:checked').value==='1';
+        const maxPlaying=Math.max(0,...t.matches.filter(m=>m.status==='playing').map(m=>m.table));
+        let total;
+        if(split){ total=cnt.reduce((a,b)=>a+b,0); if(total<1){dlg.querySelector('#ta-err').textContent='卓を1台以上割り当ててください';return;} }
+        else total=Math.max(1,parseInt(dlg.querySelector('#ta-total').value,10)||1);
+        if(total<maxPlaying){dlg.querySelector('#ta-err').textContent=`${maxPlaying}番卓で試合中です。その試合が終わってから卓を減らしてください`;return;}
+        t.splitTables=split; t.tables=total; t.shareIdle=split&&dlg.querySelector('#ta-share').checked;
+        let n=1; t.groups.forEach((g,i)=>{g.tables=split?range(cnt[i]).map(j=>n+j):[]; if(split) n+=cnt[i];});
+        dlg.close(); assignTables(t); save(); render(); toast('卓の割り当てを変更しました');
+      };
+    };
+    draw(); dlg.showModal();
+  },
   async undoResult(){
     const t=S.tournament; const m=t.matches.find(x=>x.id===cur.mid); if(!m) return;
     dlg.close();
@@ -1006,12 +1089,14 @@ function importJSON(txt){
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]'); if(!el) return; const f=A[el.dataset.act]; if(f){e.preventDefault(); f(el.dataset.id,el,e);}});
 document.addEventListener('change',e=>{
   const el=e.target;
+  if(el.dataset.gtab!==undefined){ const i=+el.dataset.gtab; const v=Math.max(1,Math.min(40,parseInt(el.value,10)||1)); S.setup.groupTables=S.setup.groupTables||[]; S.setup.groupTables[i]=v; S.setup.tables=S.setup.groupTables.reduce((a,b)=>a+(b||0),0); save(); renderRun(); return; }
   if(el.dataset.gman){ S.setup.manual=S.setup.manual||{}; S.setup.manual[el.dataset.gman]=+el.value; save(); renderRun(); return; }
   if(el.dataset.sel){ if(el.checked) S.setup.sel[el.dataset.sel]=true; else delete S.setup.sel[el.dataset.sel]; save(); renderRun(); return; }
   if(el.dataset.set){ const k=el.dataset.set;
-    S.setup[k]=el.type==='checkbox'?el.checked:(k==='autoRef'||k==='grouping'||k==='pinOn')?el.value==='1':(el.type==='number'||k==='win')?+el.value:el.value;
+    S.setup[k]=el.type==='checkbox'?el.checked:(k==='autoRef'||k==='grouping'||k==='pinOn'||k==='splitTables')?el.value==='1':(el.type==='number'||k==='win')?+el.value:el.value;
     if(k==='grouping'&&S.setup.grouping&&(+S.setup.groupSize>=20||!S.setup.groupSize)) S.setup.groupSize=8;
-    save(); if(['groupSize','unlimited','groupMode','selfReport','grouping','pinOn'].includes(k)) renderRun(); return; }
+    save(); if(k==='groupSize'||k==='grouping'||k==='tables') S.setup.groupTables=null;
+    if(['groupSize','unlimited','groupMode','selfReport','grouping','pinOn','splitTables','tables'].includes(k)) renderRun(); return; }
   if(el.dataset.pf){ const p=P(el.dataset.id); if(!p) return; const k=el.dataset.pf;
     if(k==='rating'){const r=parseInt(el.value,10); if(isNaN(r)){el.value=p.rating;return;} p.rating=r;} else if(k==='name'){if(!el.value.trim()){el.value=p.name;return;} p.name=el.value.trim();} else p.team=el.value.trim();
     save(); renderRun(); renderBoard(); return; }

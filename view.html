@@ -117,6 +117,8 @@ details summary{cursor:pointer;font-weight:500;padding:4px 0}
 .lot-list li.mine{background:var(--mine);font-weight:700}
 .lot-no{font-size:1.5rem;font-weight:700;color:var(--ball);min-width:2.2ch;text-align:right;line-height:1.2}
 section[id]{scroll-margin-top:110px}
+.mygroup{border:2px solid var(--ball)}
+.stack>.panel+.panel{margin-top:16px}
 .btn{font:inherit;font-weight:700;border-radius:8px;padding:.5em 1.05em;border:2px solid transparent;cursor:pointer;min-height:46px;background:var(--chip);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
 .btn.primary{background:var(--ball);color:var(--ball-ink)}
 .btn.ghost{background:transparent;border-color:var(--rule)}
@@ -258,7 +260,7 @@ function render() {
   main.innerHTML = `<div class="stack">
     ${finished ? `<div class="panel"><h2>大会は終了しました</h2><p class="muted small">最終順位とレーティングの変化を表示しています。</p></div>` : ''}
     <section id="me-sec" class="panel ${ME ? 'me' : ''}">${meSel}${ME ? meCard(t, st, finished) : ''}</section>
-    ${finished ? '' : `<section id="tables-sec" class="panel"><h2>卓の状況</h2><div class="tables">${range(t.tables).map(i => tableCard(t, i + 1, playing.find(m => m.table === i + 1))).join('')}</div></section>
+    ${finished ? '' : t.groups.length > 1 ? `<section id="tables-sec" class="stack">${orderGroups(t).map(g => groupBoard(t, g)).join('')}</section>` : `<section id="tables-sec" class="panel"><h2>卓の状況</h2><div class="tables">${range(t.tables).map(i => tableCard(t, i + 1, playing.find(m => m.table === i + 1))).join('')}</div></section>
     <section class="panel"><h2>次に入る試合</h2>${queueHTML(t)}</section>`}
     <section id="standings-sec"><div class="groups ${t.groups.length > 1 ? 'multi' : ''}">${t.groups.map(g => standings(t, g, st, finished)).join('')}</div></section>
     <section id="results-sec" class="panel"><h2>対戦結果</h2>${t.groups.map(g => results(t, g)).join('')}</section>
@@ -286,7 +288,7 @@ function meCard(t, st, finished) {
   const opp = m => m.p1 === ME ? m.p2 : m.p1;
   const p = t.matches.find(m => m.status === 'playing' && (m.p1 === ME || m.p2 === ME));
   const r = t.matches.find(m => m.status === 'playing' && m.ref === ME);
-  const waiting = t.matches.filter(m => m.status === 'waiting').sort((a, b) => a.seq - b.seq);
+  const waiting = t.matches.filter(m => m.status === 'waiting' && m.groupId === t.entrants[ME].group).sort((a, b) => a.seq - b.seq);
   const wi = waiting.findIndex(m => m.p1 === ME || m.p2 === ME);
   let main;
   let extra = '';
@@ -377,13 +379,30 @@ function tableCard(t, n, m) {
   </div>`;
 }
 
-function queueHTML(t) {
-  const waiting = t.matches.filter(m => m.status === 'waiting').sort((a, b) => a.seq - b.seq);
+// the viewer's own group first
+function orderGroups(t) {
+  const mine = ME && t.entrants[ME] ? t.entrants[ME].group : null;
+  return t.groups.slice().sort((a, b) => (b.id === mine) - (a.id === mine));
+}
+function groupBoard(t, g) {
+  const playing = t.matches.filter(m => m.status === 'playing');
+  const own = t.splitTables ? (g.tables || []) : [];
+  const nums = t.splitTables ? own.concat(playing.filter(m => m.groupId === g.id && !own.includes(m.table)).map(m => m.table)) : playing.filter(m => m.groupId === g.id).map(m => m.table).sort((a, b) => a - b);
+  const s = own.slice().sort((a, b) => a - b);
+  const rangeTxt = t.splitTables ? (s.length ? (s.length > 1 && s[s.length - 1] - s[0] === s.length - 1 ? `${s[0]}〜${s[s.length - 1]}番卓` : s.join('・') + '番卓') + 'を使用' : '') : '卓は全グループで共有';
+  const cards = nums.map(n => tableCard(t, n, playing.find(m => m.table === n))).join('');
+  return `<div class="panel ${ME && t.entrants[ME] && t.entrants[ME].group === g.id ? 'mygroup' : ''}"><h2>${esc(g.name)}グループ <span class="muted small" style="font-weight:400">${rangeTxt}</span></h2>
+    ${cards ? `<div class="tables">${cards}</div>` : '<p class="muted small">今は試合中の卓はありません。</p>'}
+    <h3 style="font-size:.9rem;color:var(--muted);font-weight:500;margin:14px 0 2px">次に入る試合</h3>${queueHTML(t, g.id)}</div>`;
+}
+
+function queueHTML(t, gid) {
+  const waiting = t.matches.filter(m => m.status === 'waiting' && (!gid || m.groupId === gid)).sort((a, b) => a.seq - b.seq);
   if (!waiting.length) return `<p class="muted small">順番待ちの試合はありません。</p>`;
   const lim = 10;
   return `<ul class="queue">${waiting.slice(0, lim).map((m, i) => {
     const g = groupOf(t, m);
-    return `<li class="${isMe(m.p1, m.p2) ? 'mine' : ''}"><span class="qn num">${i + 1}</span><span><span class="who">${N(m.p1)}　対　${N(m.p2)}</span> <span class="muted small">${g.name ? esc(g.name) + '・' : ''}第${m.round}試合</span></span></li>`;
+    return `<li class="${isMe(m.p1, m.p2) ? 'mine' : ''}"><span class="qn num">${i + 1}</span><span><span class="who">${N(m.p1)}　対　${N(m.p2)}</span> <span class="muted small">${g.name && !gid ? esc(g.name) + '・' : ''}第${m.round}試合</span></span></li>`;
   }).join('')}</ul>${waiting.length > lim ? `<p class="muted small">ほかに${waiting.length - lim}試合</p>` : ''}`;
 }
 
