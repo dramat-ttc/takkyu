@@ -197,6 +197,14 @@ input:disabled{opacity:.5}
 .url-box input{flex:1;min-width:200px}
 .login-grid{display:grid;gap:10px;max-width:380px;margin-top:8px}
 .pend{border:2px solid var(--ball)}
+fieldset.opt{border:1px solid var(--rule);border-radius:8px;padding:10px 14px 12px;margin:16px 0 0}
+fieldset.opt legend{font-weight:700;padding:0 6px}
+.rad{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:.97rem;padding:5px 0;cursor:pointer}
+.rad input{width:20px;height:20px;min-height:20px;margin:0;accent-color:var(--ball);flex:none}
+.rad input:disabled+*{opacity:.5}
+label.rad:has(input:disabled){opacity:.5;cursor:default}
+.lbl{font-size:.85rem;color:var(--muted);margin:10px 0 2px}
+.sub{border-left:3px solid var(--ball);padding-left:12px;margin:6px 0 0 8px}
 .entrant-list li.ent{display:flex;align-items:center;gap:8px}
 .entrant-list li.ent>label{flex:1;min-width:0}
 .gsel{width:auto;min-height:36px;padding:.2em .4em;font-weight:700}
@@ -256,6 +264,7 @@ let S=load();
 function ensureSetup(){
   if(!S.setup) S.setup={name:'',date:today(),tables:4,rounds:5,win:3,groupSize:20,avoidTeam:true,autoRef:true,sel:{}};
   if(!S.setup.sel) S.setup.sel={};
+  if(S.setup.grouping===undefined) S.setup.grouping=(+S.setup.groupSize||20)<20;
   if(!Array.isArray(S.archive)) S.archive=[];
 }
 ensureSetup();
@@ -440,7 +449,7 @@ function pendingHTML(t){
 // split the selected players into groups by the chosen method
 function planGroups(s,ids){
   const byR=ids.slice().sort((a,b)=>P(b).rating-P(a).rating);
-  const n=byR.length, count=Math.max(1,Math.ceil(n/Math.max(2,+s.groupSize||20)));
+  const n=byR.length, count=s.grouping?Math.max(1,Math.ceil(n/Math.max(2,+s.groupSize||8))):1;
   const sizes=range(count).map(i=>Math.floor(n/count)+(i<n%count?1:0));
   const chunk=order=>{const out=[];let k=0;for(const z of sizes){out.push(order.slice(k,k+z));k+=z;}return out;};
   const mode=s.groupMode||'rating';
@@ -580,6 +589,7 @@ function setupHTML(){
   if(!S.players.length) return `<div class="panel empty"><h2>まず選手を登録しましょう</h2><p class="muted">名前・所属・レーティングを登録すると、ここで大会を組めます。</p><a class="btn primary" href="#players">選手を登録する</a></div>`;
   const sel=S.players.filter(p=>s.sel[p.id]);
   const gm=s.groupMode||'rating';
+  const radio=(k,v,l,on,dis)=>`<label class="rad"><input type="radio" name="opt-${k}" data-set="${k}" value="${v}" ${on?'checked':''} ${dis?'disabled':''}>${l}</label>`;
   const plan=planGroups(s,sel.map(p=>p.id));
   const gc=plan.count;
   const letter=i=>String.fromCharCode(65+i);
@@ -596,20 +606,37 @@ function setupHTML(){
       <label>使える卓の数<input data-set="tables" type="number" min="1" max="60" value="${esc(s.tables)}"></label>
       <label>1人あたりの試合数<input data-set="rounds" type="number" min="1" max="15" value="${esc(s.rounds)}" ${s.unlimited?'disabled':''}></label>
       <label>試合形式<select data-set="win">${opt(1,'1ゲームマッチ（1ゲーム先取）')}${opt(2,'3ゲームマッチ（2ゲーム先取）')}${opt(3,'5ゲームマッチ（3ゲーム先取）')}${opt(4,'7ゲームマッチ（4ゲーム先取）')}</select></label>
-      <label>1グループの人数<input data-set="groupSize" type="number" min="2" max="40" value="${esc(s.groupSize)}"></label>
-      <label>グループの分け方<select data-set="groupMode"><option value="rating" ${gm==='rating'?'selected':''}>レート順（強い人から順に）</option><option value="random" ${gm==='random'?'selected':''}>完全ランダム</option><option value="manual" ${gm==='manual'?'selected':''}>手動で決める</option></select></label>
     </div>
     <label class="check"><input type="checkbox" data-set="unlimited" ${s.unlimited?'checked':''}>試合数を決めずに続ける（好きなタイミングで終える）</label>
     <label class="check"><input type="checkbox" data-set="avoidTeam" ${s.avoidTeam?'checked':''}>同じ所属の選手同士はなるべく当てない</label>
     <label style="margin-top:14px;max-width:340px">審判<select data-set="autoRef"><option value="1" ${s.autoRef?'selected':''}>自動で割り当てる</option><option value="0" ${s.autoRef?'':'selected'}>なし（選手同士で進める）</option></select></label>
-    <label class="check" ${s.selfReport?'':'hidden'}><input type="checkbox" data-set="pinOn" ${s.pinOn===false?'':'checked'}>参加者の結果入力に暗証番号を使う（大会ごとに全員共通の4桁）</label>
-    <label style="margin-top:14px;max-width:420px">参加者による結果入力（ネット共有が必要）<select data-set="selfReport"><option value="" ${s.selfReport?'':'selected'}>受け付けない（主催者だけが入力）</option><option value="auto" ${s.selfReport==='auto'?'selected':''}>受け付けて、すぐ反映する</option><option value="confirm" ${s.selfReport==='confirm'?'selected':''}>受け付けて、主催者が確認してから反映する</option></select></label>
+    <fieldset class="opt">
+      <legend>グループ分け</legend>
+      ${radio('grouping','0','分けない（全員で1つのグループ）',!s.grouping)}
+      ${radio('grouping','1','グループに分ける',!!s.grouping)}
+      <div class="sub" ${s.grouping?'':'hidden'}>
+        <label style="max-width:220px">1グループの人数<input data-set="groupSize" type="number" min="2" max="40" value="${esc(s.groupSize)}"></label>
+        <p class="lbl">分け方</p>
+        ${radio('groupMode','rating','レート順（強い人から順にA・B・C…）',gm==='rating')}
+        ${radio('groupMode','random','完全ランダム（くじ引き）',gm==='random')}
+        ${radio('groupMode','manual','手動（選手ごとに選ぶ）',gm==='manual')}
+      </div>
+    </fieldset>
+    <fieldset class="opt">
+      <legend>参加者による結果入力（ネット共有が必要）</legend>
+      ${radio('selfReport','','受け付けない（主催者だけが入力）',!s.selfReport)}
+      ${radio('selfReport','auto','受け付けて、すぐ反映する',s.selfReport==='auto')}
+      ${radio('selfReport','confirm','受け付けて、主催者が確認してから反映する',s.selfReport==='confirm')}
+      <p class="lbl">暗証番号</p>
+      ${radio('pinOn','1','使う（大会ごとに全員共通の4桁）',s.pinOn!==false,!s.selfReport)}
+      ${radio('pinOn','0','使わない（番号なしで誰でも入力できる）',s.pinOn===false,!s.selfReport)}
+    </fieldset>
     <p class="muted small" style="margin-top:14px">1試合目はグループ内の上位と下位を当て、2試合目からは勝率の近い人同士を当てます。同じ相手との再戦はしません。人数が奇数のラウンドは1人が休みになります。</p>
   </div>
   <div class="panel">
     <div class="row-between"><h2>参加者 <span class="num count">${sel.length}</span> 人</h2>
       <div><button class="btn ghost small" data-act="selAll">全員選ぶ</button> <button class="btn ghost small" data-act="selNone">選択を外す</button></div></div>
-    <p class="muted small">${sel.length<2?'参加する人を2人以上選んでください。':gc<=1?'1つのグループで行います。グループに分けるときは「1グループの人数」を参加人数より小さくしてください。':
+    <p class="muted small">${sel.length<2?'参加する人を2人以上選んでください。':!s.grouping?'全員で1つのグループで行います。':gc<=1?`参加者が${sel.length}人なので1つのグループになります。グループに分けるには「1グループの人数」を${sel.length}人より少なくしてください。`:
       gm==='manual'?`${gc}つのグループに分けます。右の欄で各選手のグループを選んでください（最初はレート順で入っています）。`:
       gm==='random'?`${gc}つのグループに、くじ引きで分けます。`:`${gc}つのグループに、レート順で分けます。`}
       ${gm==='random'&&gc>1?' <button class="btn ghost tiny" data-act="reshuffle">組み分けをやり直す</button>':''}</p>
@@ -981,7 +1008,10 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.dataset.gman){ S.setup.manual=S.setup.manual||{}; S.setup.manual[el.dataset.gman]=+el.value; save(); renderRun(); return; }
   if(el.dataset.sel){ if(el.checked) S.setup.sel[el.dataset.sel]=true; else delete S.setup.sel[el.dataset.sel]; save(); renderRun(); return; }
-  if(el.dataset.set){ const k=el.dataset.set; S.setup[k]=el.type==='checkbox'?el.checked:k==='autoRef'?el.value==='1':(el.type==='number'||k==='win')?+el.value:el.value; save(); if(k==='groupSize'||k==='unlimited'||k==='groupMode'||k==='selfReport') renderRun(); return; }
+  if(el.dataset.set){ const k=el.dataset.set;
+    S.setup[k]=el.type==='checkbox'?el.checked:(k==='autoRef'||k==='grouping'||k==='pinOn')?el.value==='1':(el.type==='number'||k==='win')?+el.value:el.value;
+    if(k==='grouping'&&S.setup.grouping&&(+S.setup.groupSize>=20||!S.setup.groupSize)) S.setup.groupSize=8;
+    save(); if(['groupSize','unlimited','groupMode','selfReport','grouping','pinOn'].includes(k)) renderRun(); return; }
   if(el.dataset.pf){ const p=P(el.dataset.id); if(!p) return; const k=el.dataset.pf;
     if(k==='rating'){const r=parseInt(el.value,10); if(isNaN(r)){el.value=p.rating;return;} p.rating=r;} else if(k==='name'){if(!el.value.trim()){el.value=p.name;return;} p.name=el.value.trim();} else p.team=el.value.trim();
     save(); renderRun(); renderBoard(); return; }
